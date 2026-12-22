@@ -3,20 +3,19 @@ use super::{
     utxo_error::{UtxoAlgebraError, UtxoResult},
 };
 use crate::tx::{TransactionOutpoint, UtxoEntry, VerifiableTransaction};
-use hashbrown::hash_map::Entry::Vacant;
 #[cfg(feature = "mem_size")]
 use kaspa_utils::mem_size::MemSizeEstimator;
 use serde::{Deserialize, Serialize};
 
 pub trait ImmutableUtxoDiff {
-    fn added(&self) -> &UtxoCollection;
-    fn removed(&self) -> &UtxoCollection;
+    fn added(&self) -> &IndexedUtxoCollection;
+    fn removed(&self) -> &IndexedUtxoCollection;
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UtxoDiff {
-    pub add: UtxoCollection,
-    pub remove: UtxoCollection,
+    pub add: IndexedUtxoCollection,
+    pub remove: IndexedUtxoCollection,
 }
 
 #[cfg(feature = "mem_size")]
@@ -27,20 +26,20 @@ impl MemSizeEstimator for UtxoDiff {
 }
 
 impl<T: ImmutableUtxoDiff> ImmutableUtxoDiff for &T {
-    fn added(&self) -> &UtxoCollection {
+    fn added(&self) -> &IndexedUtxoCollection {
         (*self).added()
     }
-    fn removed(&self) -> &UtxoCollection {
+    fn removed(&self) -> &IndexedUtxoCollection {
         (*self).removed()
     }
 }
 
 impl ImmutableUtxoDiff for UtxoDiff {
-    fn added(&self) -> &UtxoCollection {
+    fn added(&self) -> &IndexedUtxoCollection {
         &self.add
     }
 
-    fn removed(&self) -> &UtxoCollection {
+    fn removed(&self) -> &IndexedUtxoCollection {
         &self.remove
     }
 }
@@ -56,18 +55,18 @@ impl<'a> ReversedUtxoDiff<'a> {
 }
 
 impl ImmutableUtxoDiff for ReversedUtxoDiff<'_> {
-    fn added(&self) -> &UtxoCollection {
+    fn added(&self) -> &IndexedUtxoCollection {
         &self.inner.remove // Reverse inner
     }
 
-    fn removed(&self) -> &UtxoCollection {
+    fn removed(&self) -> &IndexedUtxoCollection {
         &self.inner.add // Reverse inner
     }
 }
 
 impl UtxoDiff {
     pub fn new(add: UtxoCollection, remove: UtxoCollection) -> Self {
-        Self { add, remove }
+        Self { add: add.into(), remove: remove.into() }
     }
 
     pub fn as_reversed(&self) -> impl ImmutableUtxoDiff + '_ {
@@ -75,7 +74,7 @@ impl UtxoDiff {
     }
 
     pub fn to_reversed(self) -> Self {
-        Self::new(self.remove, self.add)
+        Self { add: self.remove, remove: self.add }
     }
 
     pub fn with_diff(&self, other: &impl ImmutableUtxoDiff) -> UtxoResult<UtxoDiff> {
@@ -102,7 +101,7 @@ impl UtxoDiff {
             return Err(UtxoAlgebraError::DuplicateAddPoint(offending_outpoint));
         }
 
-        let mut intersection = UtxoCollection::default();
+        let mut intersection = IndexedUtxoCollection::default();
 
         // If does not exist neither in `add` nor in `remove` - add to `remove`
         intersection_with_remainder_having_daa_score_in_place(other.removed(), &self.add, &mut intersection, &mut self.remove);
@@ -199,7 +198,7 @@ impl UtxoDiff {
 
         // All utxos in self.add:
         // If they are not in other.add - should be added in result.remove
-        let mut in_both_to_add = UtxoCollection::default();
+        let mut in_both_to_add = IndexedUtxoCollection::default();
         subtraction_with_remainder_having_daa_score_in_place(&self.add, other.added(), &mut result.remove, &mut in_both_to_add);
         // If they are in other.remove - base utxo-set is not the same
         if in_both_to_add.intersects(&self.remove) != in_both_to_add.intersects(other.removed()) {
@@ -237,8 +236,8 @@ impl UtxoDiff {
     fn remove_entry(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) -> UtxoResult<()> {
         if self.add.contains_with_daa_score(outpoint, entry.block_daa_score) {
             self.add.remove(outpoint);
-        } else if let Vacant(e) = self.remove.entry(*outpoint) {
-            e.insert(entry.clone());
+        } else if !self.remove.contains_key(outpoint) {
+            self.remove.insert(*outpoint, entry.clone());
         } else {
             return Err(UtxoAlgebraError::DoubleRemoveCall(*outpoint));
         }
@@ -248,8 +247,8 @@ impl UtxoDiff {
     fn add_entry(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> UtxoResult<()> {
         if self.remove.contains_with_daa_score(&outpoint, entry.block_daa_score) {
             self.remove.remove(&outpoint);
-        } else if let Vacant(e) = self.add.entry(outpoint) {
-            e.insert(entry);
+        } else if !self.add.contains_key(&outpoint) {
+            self.add.insert(outpoint, entry);
         } else {
             return Err(UtxoAlgebraError::DoubleAddCall(outpoint));
         }
@@ -631,5 +630,65 @@ mod tests {
         assert!(remove_b.is_coinbase);
         assert_eq!(remove_b.script_public_key.script(), [0xde, 0xad, 0xbe, 0xef].as_slice());
         assert_eq!(remove_b.covenant_id, None);
+    }
+
+    /// The sides of a diff find an entry by the unique covenant id it carries, however the diff came to hold it.
+    #[test]
+    fn test_unique_covenants_follow_the_entries() {
+        use kaspa_hashes::Hash;
+
+        let outpoint = |i: u64| TransactionOutpoint::new(Hash::from_u64_word(i), 0);
+        let covenant_id = Hash::from_u64_word(77);
+        let unique = |daa_score: u64| {
+            UtxoEntry::new(10, ScriptPublicKey::default(), daa_score, false, Some(covenant_id)).with_unique_covenant(true)
+        };
+        let ordinary = UtxoEntry::new(10, ScriptPublicKey::default(), 0, false, Some(covenant_id));
+
+        // The id is carried by the first output, next to an output that carries it as an ordinary covenant id
+        let mut diff = UtxoDiff::default();
+        diff.add_entry(outpoint(1), unique(1)).unwrap();
+        diff.add_entry(outpoint(9), ordinary).unwrap();
+        assert_eq!(diff.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(1)));
+        assert_eq!(diff.removed().unique_covenant_outpoint(&covenant_id), None);
+
+        // and passes to the second one
+        let mut step = UtxoDiff::default();
+        step.remove_entry(&outpoint(1), &unique(1)).unwrap();
+        step.add_entry(outpoint(2), unique(2)).unwrap();
+        assert_eq!(step.removed().unique_covenant_outpoint(&covenant_id), Some(outpoint(1)));
+        assert_eq!(step.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(2)));
+
+        diff.with_diff_in_place(&step).unwrap();
+        assert_eq!(diff.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(2)));
+        assert_eq!(diff.removed().unique_covenant_outpoint(&covenant_id), None);
+        assert_eq!(diff.added().unique_covenants().collect::<Vec<_>>(), vec![(covenant_id, outpoint(2))]);
+
+        // A reversed diff finds on each side what the other side held
+        assert_eq!(step.as_reversed().added().unique_covenant_outpoint(&covenant_id), Some(outpoint(1)));
+        assert_eq!(step.as_reversed().removed().unique_covenant_outpoint(&covenant_id), Some(outpoint(2)));
+        let reversed = step.clone().to_reversed();
+        assert_eq!(reversed.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(1)));
+        assert_eq!(reversed.removed().unique_covenant_outpoint(&covenant_id), Some(outpoint(2)));
+
+        // Undoing the step returns the id to the first output
+        diff.with_diff_in_place(&step.as_reversed()).unwrap();
+        assert_eq!(diff.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(1)));
+
+        // A diff read from its bytes finds the ids again
+        let decoded: UtxoDiff = bincode::deserialize(&bincode::serialize(&step).unwrap()).unwrap();
+        assert_eq!(decoded, step);
+        assert_eq!(decoded.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(2)));
+
+        // The diff between two states that carry the id at different outputs moves it
+        let first = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(1), unique(1))]), UtxoCollection::default());
+        let second = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(2), unique(2))]), UtxoCollection::default());
+        let between = first.diff_from(&second).unwrap();
+        assert_eq!(between.removed().unique_covenant_outpoint(&covenant_id), Some(outpoint(1)));
+        assert_eq!(between.added().unique_covenant_outpoint(&covenant_id), Some(outpoint(2)));
+
+        // Spending the output without a successor leaves no output that carries the id
+        diff.remove_entry(&outpoint(1), &unique(1)).unwrap();
+        assert_eq!(diff.added().unique_covenant_outpoint(&covenant_id), None);
+        assert_eq!(diff.added().unique_covenants().count(), 0);
     }
 }

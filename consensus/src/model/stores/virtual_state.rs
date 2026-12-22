@@ -499,7 +499,7 @@ mod tests {
                 Some(Hash::from_bytes([0x5a; 32])),
             ),
         );
-        let diff = UtxoDiff { add, remove: Default::default() };
+        let diff = UtxoDiff::new(add, Default::default());
 
         let state = Arc::new(VirtualState {
             parents: vec![Hash::from_bytes([0x99; 32])],

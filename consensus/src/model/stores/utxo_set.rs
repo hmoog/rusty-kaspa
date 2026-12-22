@@ -132,9 +132,8 @@ impl DbUtxoSetStore {
     /// that passes from one output to the next ends at the next.
     fn write_unique_covenants_diff(&self, mut writer: impl DbWriter, utxo_diff: &impl ImmutableUtxoDiff) -> Result<(), StoreError> {
         self.unique_covenants_access
-            .delete_many(&mut writer, &mut utxo_diff.removed().values().filter_map(UtxoEntry::unique_covenant_id))?;
-        self.unique_covenants_access
-            .write_many(&mut writer, &mut utxo_diff.added().iter().filter_map(|(o, e)| e.unique_covenant_id().map(|id| (id, *o))))?;
+            .delete_many(&mut writer, &mut utxo_diff.removed().unique_covenants().map(|(covenant_id, _)| covenant_id))?;
+        self.unique_covenants_access.write_many(&mut writer, &mut utxo_diff.added().unique_covenants())?;
         Ok(())
     }
 
