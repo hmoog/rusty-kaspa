@@ -158,4 +158,10 @@ pub enum CovenantsError {
     InvalidCovOutIndex(Hash, usize),
     #[error("{0} is not a valid covenant output index for input {1} with {2} authorized outputs")]
     InvalidAuthCovOutIndex(usize, usize, usize),
+    #[error("output #{0} claims a unique covenant id but its authorizing input #{1} carries no covenant id")]
+    ClaimWithoutParentCovenant(usize, usize),
+    #[error("output #{0} claims the unique covenant id {1}, which its authorizing input does not grant under the address key")]
+    WrongUniqueCovenantId(usize, Hash),
+    #[error("output #{0} claims the unique covenant id {1}, which an earlier output already claims")]
+    DuplicateUniqueCovenantClaim(usize, Hash),
 }

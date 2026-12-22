@@ -235,9 +235,18 @@ pub fn hash_output(hasher: &mut impl Hasher, output: &TransactionOutput, version
     hash_script_public_key(hasher, &output.script_public_key);
 
     if version >= 1 {
-        hasher.write_bool(output.covenant.is_some());
-        if let Some(covenant) = &output.covenant {
-            hasher.write_u16(covenant.authorizing_input).update(covenant.covenant_id);
+        // One byte tells the three shapes apart: no binding, a binding, and a binding that claims a unique covenant id.
+        match &output.covenant {
+            None => {
+                hasher.write_u8(0);
+            }
+            Some(covenant) => {
+                hasher.write_u8(if covenant.is_claim() { 2 } else { 1 });
+                hasher.write_u16(covenant.authorizing_input).update(covenant.covenant_id);
+                if let Some(address_key) = covenant.address_key {
+                    hasher.update(address_key);
+                }
+            }
         }
     }
 }

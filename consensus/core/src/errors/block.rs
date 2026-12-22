@@ -120,6 +120,9 @@ pub enum RuleError {
     #[error("outpoint {0} is spent more than once on the same block")]
     DoubleSpendInSameBlock(TransactionOutpoint),
 
+    #[error("unique covenant id {0} is claimed more than once on the same block")]
+    DoubleClaimInSameBlock(Hash),
+
     #[error("outpoint {0} is created and spent on the same block")]
     ChainedTransaction(TransactionOutpoint),
 

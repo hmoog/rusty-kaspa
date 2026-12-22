@@ -61,7 +61,11 @@ impl From<&TransactionInput> for protowire::TransactionInput {
 
 impl From<&CovenantBinding> for protowire::CovenantBinding {
     fn from(covenant: &CovenantBinding) -> Self {
-        Self { authorizing_input: covenant.authorizing_input as u32, covenant_id: Some(covenant.covenant_id.into()) }
+        Self {
+            authorizing_input: covenant.authorizing_input as u32,
+            covenant_id: Some(covenant.covenant_id.into()),
+            address_key: covenant.address_key.map(|address_key| address_key.into()),
+        }
     }
 }
 
@@ -181,6 +185,7 @@ impl TryFrom<protowire::CovenantBinding> for CovenantBinding {
         Ok(CovenantBinding {
             authorizing_input: covenant.authorizing_input.try_into()?,
             covenant_id: covenant.covenant_id.try_into_ex()?,
+            address_key: covenant.address_key.map(|address_key| address_key.try_into()).transpose()?,
         })
     }
 }
@@ -236,7 +241,8 @@ mod tests {
         assert!(received.outputs[0].covenant.is_none());
 
         let mut malformed: protowire::TransactionMessage = (&tx).into();
-        malformed.outputs[0].covenant = Some(protowire::CovenantBinding { authorizing_input: u32::MAX, covenant_id: None });
+        malformed.outputs[0].covenant =
+            Some(protowire::CovenantBinding { authorizing_input: u32::MAX, covenant_id: None, address_key: None });
         assert!(Transaction::try_from(malformed).unwrap().outputs[0].covenant.is_none());
 
         let mut v1 = tx;
@@ -312,7 +318,7 @@ mod tests {
                         TransactionOutput::with_covenant(
                             u64::MAX,
                             ScriptPublicKey::from_vec(0, vec![0u8; params.coinbase_payload_script_public_key_max_len as usize]),
-                            Some(CovenantBinding { authorizing_input: u16::MAX, covenant_id: Hash::from_bytes([0xff; 32]) }),
+                            Some(CovenantBinding::claim(u16::MAX, Hash::from_bytes([0xff; 32]), Hash::from_bytes([0xee; 32]))),
                         )
                     })
                     .collect(),

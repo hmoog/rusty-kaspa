@@ -29,7 +29,10 @@ use kaspa_consensus_core::{
     hashing,
     header::Header,
     muhash::MuHashExtensions,
-    tx::{MutableTransaction, PopulatedTransaction, Transaction, ValidatedTransaction, VerifiableTransaction},
+    tx::{
+        MutableTransaction, PopulatedTransaction, Transaction, TransactionOutpoint, UtxoEntry, ValidatedTransaction,
+        VerifiableTransaction,
+    },
     utxo::{
         utxo_diff::UtxoDiff,
         utxo_view::{UtxoView, UtxoViewComposition},
@@ -359,7 +362,7 @@ impl VirtualStateProcessor {
     ) -> TxResult<ValidatedTransaction<'a>> {
         let mut entries = Vec::with_capacity(transaction.inputs.len());
         for input in transaction.inputs.iter() {
-            if let Some(entry) = utxo_view.get(&input.previous_outpoint) {
+            if let Some(entry) = Self::get_unspent_output(utxo_view, &input.previous_outpoint) {
                 entries.push(entry);
             } else {
                 // Missing at least one input. For perf considerations, we report once a single miss is detected and avoid collecting all possible misses.
@@ -371,16 +374,21 @@ impl VirtualStateProcessor {
 
         let seq_commit_accessor =
             SeqCommitAccessor::new(selected_parent, &self.reachability_service, &self.headers_store, self.finality_depth);
-        let res = self.transaction_validator.validate_populated_transaction_and_get_fee(
-            &populated_tx,
-            pov_daa_score,
-            block_daa_score,
-            flags,
-            None,
-            Some(&seq_commit_accessor),
-        );
+        let res = self
+            .transaction_validator
+            .validate_populated_transaction_and_get_fee(
+                &populated_tx,
+                pov_daa_score,
+                block_daa_score,
+                flags,
+                None,
+                Some(&seq_commit_accessor),
+            )
+            .and_then(|calculated_fee| Ok((calculated_fee, Self::check_unique_covenants(&populated_tx, utxo_view)?)));
         match res {
-            Ok(calculated_fee) => Ok(ValidatedTransaction::new(populated_tx, calculated_fee)),
+            Ok((calculated_fee, released_covenant_ids)) => {
+                Ok(ValidatedTransaction::new(populated_tx, calculated_fee).with_released_covenant_ids(released_covenant_ids))
+            }
             Err(tx_rule_error) => {
                 // TODO (relaxed): aggregate by error types and log through the monitor (in order to not flood the logs)
                 info!("Rejecting transaction {} due to transaction rule error: {}", transaction.id(), tx_rule_error);
@@ -401,7 +409,7 @@ impl VirtualStateProcessor {
                 // We prefer a previously populated entry if such exists
                 continue;
             }
-            if let Some(entry) = utxo_view.get(&mutable_tx.tx.inputs[i].previous_outpoint) {
+            if let Some(entry) = Self::get_unspent_output(utxo_view, &mutable_tx.tx.inputs[i].previous_outpoint) {
                 mutable_tx.entries[i] = Some(entry);
             } else {
                 // We attempt to fill as much as possible UTXO entries, hence we do not break in this case but rather continue looping
@@ -452,8 +460,50 @@ impl VirtualStateProcessor {
             mass_and_feerate_threshold,
             Some(&seq_commit_accessor),
         )?;
+        Self::check_unique_covenants(&mutable_tx.as_verifiable(), utxo_view)?;
         mutable_tx.calculated_fee = Some(calculated_fee);
         Ok(())
+    }
+
+    /// Returns the unspent output an outpoint names.
+    ///
+    /// The entries that record unique covenant ids are no outputs, so their keys name nothing.
+    fn get_unspent_output(utxo_view: &impl UtxoView, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
+        if outpoint.is_unique_covenant() { None } else { utxo_view.get(outpoint) }
+    }
+
+    /// Checks the unique covenant ids of a transaction against the UTXO set and returns the ones that end with it.
+    ///
+    /// A claimed id must be carried by no unspent output, and an id an unspent output carries passes to at most
+    /// one output.
+    fn check_unique_covenants(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<Vec<Hash>> {
+        for covenant_id in tx.tx().claimed_covenant_ids() {
+            if utxo_view.get(&TransactionOutpoint::unique_covenant(covenant_id)).is_some() {
+                return Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(covenant_id));
+            }
+        }
+
+        let mut released_covenant_ids = Vec::new();
+        for (_, entry) in tx.populated_inputs() {
+            let Some(covenant_id) = entry.covenant_id else {
+                continue;
+            };
+
+            // Only a unique covenant id is recorded under its own key, which tells it from an ordinary one.
+            if utxo_view.get(&TransactionOutpoint::unique_covenant(covenant_id)).is_none() {
+                continue;
+            }
+
+            let successors =
+                tx.outputs().iter().filter(|output| output.covenant.is_some_and(|binding| binding.covenant_id == covenant_id)).count();
+            match successors {
+                0 => released_covenant_ids.push(covenant_id),
+                1 => {}
+                _ => return Err(TxRuleError::UniqueCovenantIdDuplicated(covenant_id, successors)),
+            }
+        }
+
+        Ok(released_covenant_ids)
     }
 
     // =========================================================================

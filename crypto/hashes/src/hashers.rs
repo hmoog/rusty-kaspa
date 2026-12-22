@@ -30,6 +30,7 @@ blake2b_hasher! {
     struct MuHashFinalizeHash => b"MuHashFinalize",
     struct PersonalMessageSigningHash => b"PersonalMessageSigningHash",
     struct CovenantID => b"CovenantID",
+    struct UniqueCovenantID => b"UniqueCovenantID",
 }
 
 sha256_hasher! {

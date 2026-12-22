@@ -28,3 +28,13 @@ pub fn covenant_id<'a>(
     }
     hasher.finalize()
 }
+
+/// Computes the unique covenant identifier a parent covenant grants under an address key.
+///
+/// The identifier depends on the parent and the key alone, so it is known before
+/// any transaction claims it.
+pub fn unique_covenant_id(parent_covenant_id: Hash, address_key: Hash) -> Hash {
+    let mut hasher = kaspa_hashes::UniqueCovenantID::new();
+    hasher.update(parent_covenant_id).update(address_key);
+    hasher.finalize()
+}

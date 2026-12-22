@@ -70,6 +70,7 @@ from!(item: &kaspa_rpc_core::RpcCovenantBinding, protowire::RpcCovenantBinding, 
    Self{
         authorizing_input: item.0.authorizing_input as u32,
         covenant_id: item.0.covenant_id.to_string(),
+        address_key: item.0.address_key.map(|address_key| address_key.to_string()),
     }
 });
 
@@ -86,6 +87,7 @@ from!(item: &kaspa_rpc_core::RpcNullableCovenantBinding, protowire::RpcCovenantB
    Self {
         authorizing_input: item.0.map(|i| i.0.authorizing_input as u32).unwrap_or_default(),
         covenant_id: item.0.map(|i| i.0.covenant_id.to_string()).unwrap_or_default(),
+        address_key: item.0.and_then(|i| i.0.address_key).map(|address_key| address_key.to_string()),
    }
 });
 

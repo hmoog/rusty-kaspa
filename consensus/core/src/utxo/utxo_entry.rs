@@ -42,6 +42,16 @@ impl UtxoEntry {
     ) -> Self {
         Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id }
     }
+
+    /// Returns the entry the UTXO set holds under [`TransactionOutpoint::unique_covenant`]
+    /// for as long as an unspent output carries the unique covenant id.
+    ///
+    /// The entry is no output: it holds no amount, and the id alone determines it.
+    ///
+    /// [`TransactionOutpoint::unique_covenant`]: crate::tx::TransactionOutpoint::unique_covenant
+    pub fn unique_covenant(covenant_id: Hash) -> Self {
+        Self::new(0, ScriptPublicKey::default(), 0, false, Some(covenant_id))
+    }
 }
 
 #[cfg(feature = "mem_size")]

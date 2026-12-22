@@ -4349,28 +4349,28 @@ mod test {
                 TransactionOutput {
                     value: 11,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 0, covenant_id: Hash::from_u64_word(1) }),
+                    covenant: Some(CovenantBinding::new(0, Hash::from_u64_word(1))),
                 },
                 TransactionOutput {
                     value: 22,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 3, covenant_id: Hash::from_u64_word(1) }),
+                    covenant: Some(CovenantBinding::new(3, Hash::from_u64_word(1))),
                 },
                 TransactionOutput {
                     value: 33,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 1, covenant_id: Hash::from_u64_word(2) }),
+                    covenant: Some(CovenantBinding::new(1, Hash::from_u64_word(2))),
                 },
                 TransactionOutput::new(44, ScriptPublicKey::new(0, spk.clone().into())),
                 TransactionOutput {
                     value: 55,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 3, covenant_id: Hash::from_u64_word(1) }),
+                    covenant: Some(CovenantBinding::new(3, Hash::from_u64_word(1))),
                 },
                 TransactionOutput {
                     value: 66,
                     script_public_key: ScriptPublicKey::new(0, spk.into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 4, covenant_id: Hash::from_u64_word(2) }),
+                    covenant: Some(CovenantBinding::new(4, Hash::from_u64_word(2))),
                 },
             ];
 

@@ -294,7 +294,7 @@ pub struct RpcCovenantBinding(pub CovenantBinding);
 
 impl RpcCovenantBinding {
     pub fn new(authorizing_input: u16, covenant_id: Hash) -> Self {
-        Self(CovenantBinding { authorizing_input, covenant_id })
+        Self(CovenantBinding::new(authorizing_input, covenant_id))
     }
 }
 
@@ -318,19 +318,21 @@ impl From<kaspa_consensus_client::CovenantBinding> for RpcCovenantBinding {
 
 impl Serializer for RpcCovenantBinding {
     fn serialize<W: Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        store!(u8, &1, writer)?;
+        store!(u8, &2, writer)?;
         store!(u16, &self.0.authorizing_input, writer)?;
         store!(Hash, &self.0.covenant_id, writer)?;
+        store!(Option<Hash>, &self.0.address_key, writer)?;
         Ok(())
     }
 }
 
 impl Deserializer for RpcCovenantBinding {
     fn deserialize<R: Read>(reader: &mut R) -> std::io::Result<Self> {
-        let _version = load!(u8, reader)?;
+        let version = load!(u8, reader)?;
         let authorizing_input = load!(u16, reader)?;
         let covenant_id = load!(Hash, reader)?;
-        Ok(Self(CovenantBinding { authorizing_input, covenant_id }))
+        let address_key = if version > 1 { load!(Option<Hash>, reader)? } else { None };
+        Ok(Self(CovenantBinding { authorizing_input, covenant_id, address_key }))
     }
 }
 

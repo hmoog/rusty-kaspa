@@ -45,6 +45,10 @@ impl UtxoIndexChanges {
     }
 
     fn insert_added(&mut self, transaction_outpoint: TransactionOutpoint, utxo_entry: UtxoEntry, covenant_index: bool) {
+        // The record of a unique covenant id is no output and is not indexed.
+        if transaction_outpoint.is_unique_covenant() {
+            return;
+        }
         let UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id } = utxo_entry;
         if covenant_index && let Some(covenant_id) = covenant_id {
             self.covenant_utxo_changes
@@ -61,6 +65,10 @@ impl UtxoIndexChanges {
     }
 
     fn insert_removed(&mut self, transaction_outpoint: TransactionOutpoint, utxo_entry: UtxoEntry, covenant_index: bool) {
+        // The record of a unique covenant id is no output and is not indexed.
+        if transaction_outpoint.is_unique_covenant() {
+            return;
+        }
         let UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id } = utxo_entry;
         if covenant_index && let Some(covenant_id) = covenant_id {
             self.covenant_utxo_changes

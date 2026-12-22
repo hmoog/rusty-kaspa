@@ -220,7 +220,7 @@ impl From<CovenantBinding> for SerializableCovenantBinding {
 impl TryFrom<SerializableCovenantBinding> for cctx::CovenantBinding {
     type Error = Error;
     fn try_from(covenant: SerializableCovenantBinding) -> Result<Self> {
-        Ok(Self { authorizing_input: covenant.authorizing_input, covenant_id: covenant.covenant_id })
+        Ok(Self::new(covenant.authorizing_input, covenant.covenant_id))
     }
 }
 

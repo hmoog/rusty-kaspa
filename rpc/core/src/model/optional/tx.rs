@@ -1,8 +1,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use kaspa_addresses::Address;
 use kaspa_consensus_core::tx::{
-    CovenantBinding, ScriptPublicKey, TransactionId, TransactionIndexType, TransactionInput, TransactionOutpoint, TransactionOutput,
-    UtxoEntry,
+    ScriptPublicKey, TransactionId, TransactionIndexType, TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry,
 };
 use kaspa_utils::{hex::ToHex, serde_bytes_fixed_ref, serde_bytes_fixed_ref_optional, serde_bytes_optional};
 use serde::{Deserialize, Serialize};
@@ -468,7 +467,7 @@ impl TryFrom<RpcNullableCovenantBinding> for RpcCovenantBinding {
 
     fn try_from(covenant: RpcNullableCovenantBinding) -> RpcResult<Self> {
         let covenant = covenant.0.ok_or(RpcError::General("covenant binding is none".to_string()))?;
-        Ok(Self(CovenantBinding { authorizing_input: covenant.0.authorizing_input, covenant_id: covenant.0.covenant_id }))
+        Ok(covenant)
     }
 }
 

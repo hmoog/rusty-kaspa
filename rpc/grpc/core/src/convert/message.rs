@@ -1314,7 +1314,7 @@ mod tests {
         let tx = Transaction::new(
             1,
             vec![TransactionInput::new_with_compute_budget(TransactionOutpoint::new(covenant_id, 2), vec![1, 2], 9, 456)],
-            vec![TransactionOutput::with_covenant(12300, script, Some(CovenantBinding { authorizing_input: 0, covenant_id }))],
+            vec![TransactionOutput::with_covenant(12300, script, Some(CovenantBinding::new(0, covenant_id)))],
             7,
             SUBNETWORK_ID_NATIVE,
             0,

@@ -1,6 +1,7 @@
 use crate::constants::MAX_SOMPI;
 use crate::subnets::SubnetworkId;
 use crate::tx::TransactionOutpoint;
+use kaspa_hashes::Hash;
 use kaspa_txscript_errors::{CovenantsError, TxScriptError};
 use thiserror::Error;
 
@@ -112,6 +113,12 @@ pub enum TxRuleError {
 
     #[error("covenants error: {0}")]
     CovenantsError(#[from] CovenantsError),
+
+    #[error("an unspent output already carries the claimed unique covenant id {0}")]
+    UniqueCovenantIdAlreadyClaimed(Hash),
+
+    #[error("{1} outputs carry the unique covenant id {0}, which at most one output may carry")]
+    UniqueCovenantIdDuplicated(Hash, usize),
 }
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]

@@ -124,6 +124,7 @@ message RpcTransactionOutput {
 message RpcCovenantBinding {
   uint32 authorizing_input = 1;
   string covenant_id = 2;
+  optional string address_key = 3;
 }
 
 message RpcOutpoint {

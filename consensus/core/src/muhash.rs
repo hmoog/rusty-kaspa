@@ -20,6 +20,11 @@ impl MuHashExtensions for MuHash {
             write_utxo(&mut writer, entry, &input.previous_outpoint);
             writer.finalize();
         }
+        for &covenant_id in tx.released_covenant_ids() {
+            let mut writer = self.remove_element_builder();
+            write_utxo(&mut writer, &UtxoEntry::unique_covenant(covenant_id), &TransactionOutpoint::unique_covenant(covenant_id));
+            writer.finalize();
+        }
         for (i, output) in tx.outputs().iter().enumerate() {
             let outpoint = TransactionOutpoint::new(tx_id, i as u32);
             let entry = UtxoEntry::new(
@@ -30,6 +35,9 @@ impl MuHashExtensions for MuHash {
                 output.covenant.map(|info| info.covenant_id),
             );
             self.add_utxo(&outpoint, &entry);
+        }
+        for covenant_id in tx.tx().claimed_covenant_ids() {
+            self.add_utxo(&TransactionOutpoint::unique_covenant(covenant_id), &UtxoEntry::unique_covenant(covenant_id));
         }
     }
 

@@ -167,7 +167,11 @@ try_from!(item: &protowire::RpcOptionalTransactionOutputVerboseData, kaspa_rpc_c
 });
 
 try_from!(item: &protowire::RpcCovenantBinding, kaspa_rpc_core::RpcCovenantBinding, {
-   Self::new(item.authorizing_input.try_into()?, Hash::from_str(item.covenant_id.as_str())?)
+   Self(kaspa_consensus_core::tx::CovenantBinding {
+        authorizing_input: item.authorizing_input.try_into()?,
+        covenant_id: Hash::from_str(item.covenant_id.as_str())?,
+        address_key: item.address_key.as_deref().map(Hash::from_str).transpose()?,
+   })
 });
 
 try_from!(item: &protowire::RpcOptionalUtxoEntry, kaspa_rpc_core::RpcOptionalUtxoEntry, {

@@ -69,9 +69,12 @@ pub fn transaction_output_estimated_serialized_size(output: &TransactionOutput) 
     size += 8; // length of script public key (u64)
     size += output.script_public_key.script().len() as u64;
 
-    if output.covenant.is_some() {
+    if let Some(covenant) = &output.covenant {
         size += 2; // authorizing_input (u16)
         size += HASH_SIZE as u64; // covenant_id
+        if covenant.is_claim() {
+            size += HASH_SIZE as u64; // address_key
+        }
     }
 
     size

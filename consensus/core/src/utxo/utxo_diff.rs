@@ -227,6 +227,9 @@ impl UtxoDiff {
         for (input, entry) in transaction.populated_inputs() {
             self.remove_entry(&input.previous_outpoint, entry)?;
         }
+        for &covenant_id in transaction.released_covenant_ids() {
+            self.remove_entry(&TransactionOutpoint::unique_covenant(covenant_id), &UtxoEntry::unique_covenant(covenant_id))?;
+        }
 
         let is_coinbase = transaction.is_coinbase();
         let tx_id = transaction.id();
@@ -241,6 +244,9 @@ impl UtxoDiff {
                 output.covenant.map(|x| x.covenant_id),
             );
             self.add_entry(outpoint, entry)?;
+        }
+        for covenant_id in transaction.tx().claimed_covenant_ids() {
+            self.add_entry(TransactionOutpoint::unique_covenant(covenant_id), UtxoEntry::unique_covenant(covenant_id))?;
         }
         Ok(())
     }

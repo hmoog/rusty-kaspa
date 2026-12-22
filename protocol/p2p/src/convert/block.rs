@@ -199,7 +199,7 @@ mod tests {
                         TransactionOutput::with_covenant(
                             u64::MAX,
                             ScriptPublicKey::from_vec(0, vec![0u8; params.coinbase_payload_script_public_key_max_len as usize]),
-                            Some(CovenantBinding { authorizing_input: u16::MAX, covenant_id: Hash::from_bytes([0xff; 32]) }),
+                            Some(CovenantBinding::new(u16::MAX, Hash::from_bytes([0xff; 32]))),
                         )
                     })
                     .collect(),

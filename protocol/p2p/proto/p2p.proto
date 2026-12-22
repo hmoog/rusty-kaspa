@@ -56,6 +56,7 @@ message ScriptPublicKey {
 message CovenantBinding{
   uint32 authorizingInput = 1;
   Hash covenantId = 2;
+  Hash addressKey = 3;
 }
 
 message TransactionOutput{
