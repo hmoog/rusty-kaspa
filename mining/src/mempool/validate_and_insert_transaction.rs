@@ -172,6 +172,7 @@ impl Mempool {
     /// transaction has been accepted.
     pub(crate) fn get_unorphaned_transactions_after_accepted_transaction(
         &mut self,
+        consensus: &dyn ConsensusApi,
         transaction: &Transaction,
     ) -> Vec<MempoolTransaction> {
         let mut unorphaned_transactions = Vec::new();
@@ -185,19 +186,21 @@ impl Mempool {
                     if input.previous_outpoint == outpoint {
                         if orphan.mtx.entries[i].is_none() {
                             // A transaction the pool holds has its input entries, so the entry is marked as the UTXO
-                            // set will mark it. Any other transaction comes from a block, and only a claim is told
-                            // from its outputs alone.
+                            // set will mark it. Any other transaction comes from a block: its output claims the id, or
+                            // continues an id the virtual UTXO set knows as a unique one.
                             let entry = match self.transaction_pool.get(&transaction_id) {
                                 Some(parent) => parent
                                     .mtx
                                     .as_verifiable()
                                     .output_utxo_entry(outpoint.index as usize, UNACCEPTED_DAA_SCORE)
                                     .expect("the transaction has this output"),
-                                None => output.utxo_entry(
-                                    UNACCEPTED_DAA_SCORE,
-                                    false,
-                                    output.covenant.is_some_and(|binding| binding.is_claim()),
-                                ),
+                                None => {
+                                    let is_unique_covenant = output.covenant.is_some_and(|binding| {
+                                        binding.is_claim()
+                                            || consensus.get_virtual_unique_covenant_outpoint(binding.covenant_id).is_some()
+                                    });
+                                    output.utxo_entry(UNACCEPTED_DAA_SCORE, false, is_unique_covenant)
+                                }
                             };
                             orphan.mtx.entries[i] = Some(entry);
                             if orphan.mtx.is_verifiable() {

@@ -16,6 +16,7 @@ use std::{collections::HashSet, sync::atomic::Ordering};
 impl Mempool {
     pub(crate) fn handle_new_block_transactions(
         &mut self,
+        consensus: &dyn ConsensusApi,
         block_daa_score: u64,
         block_transactions: &[Transaction],
     ) -> RuleResult<Vec<MempoolTransaction>> {
@@ -49,7 +50,7 @@ impl Mempool {
                     output_counts += transaction.outputs.len();
                 }
             }
-            unorphaned_transactions.extend(self.get_unorphaned_transactions_after_accepted_transaction(transaction));
+            unorphaned_transactions.extend(self.get_unorphaned_transactions_after_accepted_transaction(consensus, transaction));
         }
 
         #[allow(clippy::arithmetic_side_effects, reason = "Each block has at least one (coinbase) transaction.")]

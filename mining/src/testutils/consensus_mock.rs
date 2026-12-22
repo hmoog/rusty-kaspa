@@ -17,7 +17,7 @@ use kaspa_consensus_core::{
     mass::{ContextualMasses, NonContextualMasses, transaction_estimated_serialized_size},
     merkle::calc_hash_merkle_root,
     tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, UtxoEntry},
-    utxo::utxo_collection::UtxoCollection,
+    utxo::{utxo_collection::UtxoCollection, utxo_view::UtxoView},
 };
 use kaspa_core::time::unix_now;
 use kaspa_hashes::{Hash, ZERO_HASH};
@@ -50,11 +50,14 @@ impl ConsensusMock {
         let mut utxos = self.utxos.write();
 
         // Remove the spent UTXOs
-        transaction.tx.inputs.iter().for_each(|x| {
-            utxos.remove(&x.previous_outpoint);
-        });
+        let spent_entries: Vec<_> = transaction.tx.inputs.iter().map(|x| utxos.remove(&x.previous_outpoint)).collect();
         // Create the new UTXOs
         transaction.tx.outputs.iter().enumerate().for_each(|(i, x)| {
+            // A unique covenant id is one the output claims, or one its authorizing input carried
+            let is_unique_covenant = x.covenant.is_some_and(|y| {
+                let authorizing_entry = spent_entries.get(y.authorizing_input as usize).and_then(Option::as_ref);
+                y.is_claim() || authorizing_entry.is_some_and(|entry| entry.unique_covenant_id() == Some(y.covenant_id))
+            });
             utxos.insert(
                 TransactionOutpoint::new(transaction.id(), i as u32),
                 UtxoEntry::new(
@@ -63,7 +66,8 @@ impl ConsensusMock {
                     block_daa_score,
                     transaction.tx.is_coinbase(),
                     x.covenant.map(|y| y.covenant_id),
-                ),
+                )
+                .with_unique_covenant(is_unique_covenant),
             );
         });
         // Register the transaction
@@ -172,6 +176,10 @@ impl ConsensusApi for ConsensusMock {
 
     fn get_virtual_daa_score(&self) -> u64 {
         0
+    }
+
+    fn get_virtual_unique_covenant_outpoint(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
+        self.utxos.read().unique_covenant_outpoint(&covenant_id)
     }
 
     fn get_virtual_state_approx_id(&self) -> VirtualStateApproxId {

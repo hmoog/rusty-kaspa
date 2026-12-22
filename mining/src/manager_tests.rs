@@ -408,6 +408,55 @@ mod tests {
         }
     }
 
+    /// test_unorphaned_spend_of_unique_covenant_from_block verifies that an orphan whose parent arrives in a block spends
+    /// an entry marked as carrying a unique covenant id, when the output of the parent continues one.
+    #[test]
+    fn test_unorphaned_spend_of_unique_covenant_from_block() {
+        let consensus = Arc::new(ConsensusMock::new());
+        let mining_manager = default_mining_manager();
+
+        // The consensus knows an output that claims a unique covenant id
+        let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
+        let mut claim_tx = create_transaction_without_input(vec![500 * SOMPI_PER_KASPA]);
+        claim_tx.version = TX_VERSION_UNIQUE_COVENANTS;
+        claim_tx.outputs[0].covenant = Some(claim);
+        claim_tx.finalize();
+        consensus.add_transaction(claim_tx.clone(), 1);
+
+        // A transaction passes the id to its output, which an orphan spends
+        let continue_id = |parent: &Transaction| {
+            let mut tx = create_transaction(parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+            tx.version = TX_VERSION_UNIQUE_COVENANTS;
+            tx.outputs[0].covenant = Some(CovenantBinding::new(0, claim.covenant_id));
+            tx.finalize();
+            tx
+        };
+        let parent = continue_id(&claim_tx);
+        let orphan = continue_id(&parent);
+        let result = mining_manager.validate_and_insert_transaction(
+            consensus.as_ref(),
+            orphan.clone(),
+            Priority::Low,
+            Orphan::Allowed,
+            RbfPolicy::Forbidden,
+        );
+        assert!(result.is_ok(), "the mempool should keep the orphan");
+
+        // A block brings the parent, whose output the consensus now knows as the one that carries the id
+        consensus.add_transaction(parent.clone(), 1);
+        let block_transactions = build_block_transactions(once(&parent));
+        let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+        assert!(result.is_ok(), "the mempool should handle the block");
+
+        let unorphaned = mining_manager
+            .get_transaction(&orphan.id(), TransactionQuery::TransactionsOnly)
+            .expect("the orphan should be in the mempool once its parent arrived in a block");
+        assert!(
+            unorphaned.entries[0].as_ref().expect("the entry of the parent output").is_unique_covenant,
+            "the entry of an output that continues a unique covenant id should be marked"
+        );
+    }
+
     /// test_replace_by_fee_in_mempool verifies that an attempt to insert a double-spending transaction
     /// will cause or not the transaction(s) double spending in the mempool to be replaced/removed,
     /// depending on varying factors.
