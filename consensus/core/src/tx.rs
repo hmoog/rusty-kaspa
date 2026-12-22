@@ -608,32 +608,28 @@ pub trait VerifiableTransaction {
     fn utxo(&self, index: usize) -> Option<&UtxoEntry>;
 
     /// Returns the UTXO entries the outputs leave once the transaction is accepted at `block_daa_score`.
-    ///
-    /// The covenant id of an output is a unique one if the output claims it, or if it continues one that an
-    /// input carries.
     fn output_utxo_entries(&self, block_daa_score: u64) -> impl Iterator<Item = (TransactionOutpoint, UtxoEntry)>
     where
         Self: Sized,
     {
-        let unique_covenant_ids: HashSet<Hash> = self.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()).collect();
-        let (id, is_coinbase) = (self.id(), self.is_coinbase());
-        self.outputs().iter().enumerate().map(move |(index, output)| {
-            let is_unique_covenant =
-                output.covenant.is_some_and(|binding| binding.is_claim() || unique_covenant_ids.contains(&binding.covenant_id));
-            (TransactionOutpoint::new(id, index as u32), output.utxo_entry(block_daa_score, is_coinbase, is_unique_covenant))
+        let id = self.id();
+        (0..self.outputs().len()).filter_map(move |index| {
+            Some((TransactionOutpoint::new(id, index as u32), self.output_utxo_entry(index, block_daa_score)?))
         })
     }
 
     /// Returns the UTXO entry the output at `index` leaves once the transaction is accepted at `block_daa_score`.
     ///
-    /// The entry is the one [`Self::output_utxo_entries`] returns for the output.
+    /// The covenant id of the output is a unique one if the output claims it, or if it continues one that its
+    /// authorizing input carries.
     fn output_utxo_entry(&self, index: usize, block_daa_score: u64) -> Option<UtxoEntry>
     where
         Self: Sized,
     {
         let output = self.outputs().get(index)?;
         let is_unique_covenant = output.covenant.is_some_and(|binding| {
-            binding.is_claim() || self.populated_inputs().any(|(_, entry)| entry.unique_covenant_id() == Some(binding.covenant_id))
+            let authorizing_entry = self.utxo(binding.authorizing_input as usize);
+            binding.is_claim() || authorizing_entry.is_some_and(|entry| entry.unique_covenant_id() == Some(binding.covenant_id))
         });
         Some(output.utxo_entry(block_daa_score, self.is_coinbase(), is_unique_covenant))
     }
