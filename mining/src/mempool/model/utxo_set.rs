@@ -2,35 +2,50 @@ use std::collections::HashSet;
 
 use crate::mempool::{
     errors::RuleResult,
-    model::{map::OutpointIndex, tx::DoubleSpend},
+    model::{
+        map::{CovenantClaimIndex, OutpointIndex},
+        tx::DoubleSpend,
+    },
 };
 use kaspa_consensus_core::tx::{MutableTransaction, TransactionId, TransactionOutpoint};
+use kaspa_hashes::Hash;
 
 pub(crate) struct MempoolOutpointSpenders {
     outpoint_owner_id: OutpointIndex,
+    claim_owner_id: CovenantClaimIndex,
 }
 
 impl MempoolOutpointSpenders {
     pub(crate) fn new() -> Self {
-        Self { outpoint_owner_id: OutpointIndex::default() }
+        Self { outpoint_owner_id: OutpointIndex::default(), claim_owner_id: CovenantClaimIndex::default() }
     }
 
     pub(crate) fn add_transaction(&mut self, transaction: &MutableTransaction) {
         let transaction_id = transaction.id();
 
-        for outpoint in transaction.tx.exclusive_outpoints() {
-            self.outpoint_owner_id.insert(outpoint, transaction_id);
+        for input in transaction.tx.inputs.iter() {
+            self.outpoint_owner_id.insert(input.previous_outpoint, transaction_id);
+        }
+        for covenant_id in transaction.tx.claimed_covenant_ids() {
+            self.claim_owner_id.insert(covenant_id, transaction_id);
         }
     }
 
     pub(crate) fn remove_transaction(&mut self, transaction: &MutableTransaction) {
-        for outpoint in transaction.tx.exclusive_outpoints() {
-            self.outpoint_owner_id.remove(&outpoint);
+        for input in transaction.tx.inputs.iter() {
+            self.outpoint_owner_id.remove(&input.previous_outpoint);
+        }
+        for covenant_id in transaction.tx.claimed_covenant_ids() {
+            self.claim_owner_id.remove(&covenant_id);
         }
     }
 
     pub(crate) fn get_outpoint_owner_id(&self, outpoint: &TransactionOutpoint) -> Option<&TransactionId> {
         self.outpoint_owner_id.get(outpoint)
+    }
+
+    pub(crate) fn get_claim_owner_id(&self, covenant_id: &Hash) -> Option<&TransactionId> {
+        self.claim_owner_id.get(covenant_id)
     }
 
     /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends,
@@ -44,11 +59,18 @@ impl MempoolOutpointSpenders {
 
     pub(crate) fn get_first_double_spend(&self, transaction: &MutableTransaction) -> Option<DoubleSpend> {
         let transaction_id = transaction.id();
-        for outpoint in transaction.tx.exclusive_outpoints() {
-            if let Some(existing_transaction_id) = self.get_outpoint_owner_id(&outpoint)
+        for input in transaction.tx.inputs.iter() {
+            if let Some(existing_transaction_id) = self.get_outpoint_owner_id(&input.previous_outpoint)
                 && *existing_transaction_id != transaction_id
             {
-                return Some(DoubleSpend::new(outpoint, *existing_transaction_id));
+                return Some(DoubleSpend::new(input.previous_outpoint, *existing_transaction_id));
+            }
+        }
+        for covenant_id in transaction.tx.claimed_covenant_ids() {
+            if let Some(existing_transaction_id) = self.get_claim_owner_id(&covenant_id)
+                && *existing_transaction_id != transaction_id
+            {
+                return Some(DoubleSpend::claim(covenant_id, *existing_transaction_id));
             }
         }
         None
@@ -59,12 +81,20 @@ impl MempoolOutpointSpenders {
         let transaction_id = transaction.id();
         let mut double_spends = vec![];
         let mut visited = HashSet::new();
-        for outpoint in transaction.tx.exclusive_outpoints() {
-            if let Some(existing_transaction_id) = self.get_outpoint_owner_id(&outpoint)
+        for input in transaction.tx.inputs.iter() {
+            if let Some(existing_transaction_id) = self.get_outpoint_owner_id(&input.previous_outpoint)
                 && *existing_transaction_id != transaction_id
                 && visited.insert(*existing_transaction_id)
             {
-                double_spends.push(DoubleSpend::new(outpoint, *existing_transaction_id));
+                double_spends.push(DoubleSpend::new(input.previous_outpoint, *existing_transaction_id));
+            }
+        }
+        for covenant_id in transaction.tx.claimed_covenant_ids() {
+            if let Some(existing_transaction_id) = self.get_claim_owner_id(&covenant_id)
+                && *existing_transaction_id != transaction_id
+                && visited.insert(*existing_transaction_id)
+            {
+                double_spends.push(DoubleSpend::claim(covenant_id, *existing_transaction_id));
             }
         }
         double_spends

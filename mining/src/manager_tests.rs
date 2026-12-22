@@ -22,13 +22,13 @@ mod tests {
         block::TemplateBuildMode,
         coinbase::MinerData,
         config::constants::consensus::{DEFAULT_GAS_PER_LANE_LIMIT, DEFAULT_LANES_PER_BLOCK_LIMIT},
-        constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KASPA, TX_VERSION},
+        constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KASPA, TX_VERSION, TX_VERSION_UNIQUE_COVENANTS},
         errors::tx::TxRuleError,
         mass::{BlockLaneLimits, BlockMassLimits, NonContextualMasses, transaction_estimated_serialized_size},
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
         tx::{
-            MutableTransaction, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint, TransactionOutput,
-            UtxoEntry, scriptvec,
+            CovenantBinding, MutableTransaction, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint,
+            TransactionOutput, UtxoEntry, scriptvec,
         },
     };
     use kaspa_hashes::Hash;
@@ -352,6 +352,59 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// test_double_claim_in_mempool verifies that two transactions claiming the same unique covenant id exclude each other
+    /// like a double spend, though they spend different outputs: in the mempool, and when a block brings one of them.
+    #[test]
+    fn test_double_claim_in_mempool() {
+        for (priority, orphan, rbf_policy) in all_priority_orphan_rbf_policy_combinations() {
+            let consensus = Arc::new(ConsensusMock::new());
+            let mining_manager = default_mining_manager();
+
+            let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
+            let [transaction, double_claiming_transaction] = [500, 600].map(|funds| {
+                let parent_tx = create_transaction_without_input(vec![funds * SOMPI_PER_KASPA]);
+                let mut child_tx = create_transaction(&parent_tx, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+                child_tx.version = TX_VERSION_UNIQUE_COVENANTS;
+                child_tx.outputs[0].covenant = Some(claim);
+                child_tx.finalize();
+                consensus.add_transaction(parent_tx, 1);
+                child_tx
+            });
+
+            let result = mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                transaction.clone(),
+                priority,
+                orphan,
+                RbfPolicy::Forbidden,
+            );
+            assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the first claim of the id");
+
+            // Both transactions pay the same feerate, so no policy lets the second replace the first
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                double_claiming_transaction.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            assert_eq!(
+                result,
+                Err(RuleError::RejectDoubleClaimInMempool(claim.covenant_id, transaction.id())),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the id"
+            );
+
+            let block_transactions = build_block_transactions(once(&double_claiming_transaction));
+            let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+            assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should handle the block");
+            assert!(
+                mining_manager.get_transaction(&transaction.id(), TransactionQuery::All).is_none(),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the transaction {} shouldn't be in the mempool since a block claimed its id",
+                transaction.id()
+            );
         }
     }
 

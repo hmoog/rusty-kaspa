@@ -19,6 +19,7 @@ use kaspa_consensus_core::{
     tx::{MutableTransaction, TransactionId, TransactionOutpoint},
 };
 use kaspa_core::{debug, time::unix_now, trace};
+use kaspa_hashes::Hash;
 use std::{collections::hash_map::Keys, iter::once, sync::Arc};
 
 use super::frontier::Frontier;
@@ -304,6 +305,10 @@ impl TransactionsPool {
 
     pub(crate) fn get_outpoint_owner_id(&self, outpoint: &TransactionOutpoint) -> Option<&TransactionId> {
         self.spenders.get_outpoint_owner_id(outpoint)
+    }
+
+    pub(crate) fn get_claim_owner_id(&self, covenant_id: &Hash) -> Option<&TransactionId> {
+        self.spenders.get_claim_owner_id(covenant_id)
     }
 
     /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends

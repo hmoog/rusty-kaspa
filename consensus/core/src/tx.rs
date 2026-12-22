@@ -64,15 +64,6 @@ impl TransactionOutpoint {
     pub fn new(transaction_id: TransactionId, index: u32) -> Self {
         Self { transaction_id, index }
     }
-
-    /// Returns the key that stands for a claim of the unique covenant id wherever conflicting transactions
-    /// are told apart by the outpoints they share. It names no transaction output.
-    pub fn unique_covenant_claim(covenant_id: Hash) -> Self {
-        Self { transaction_id: covenant_id, index: Self::UNIQUE_COVENANT_CLAIM_INDEX }
-    }
-
-    /// Output index no transaction output has.
-    pub const UNIQUE_COVENANT_CLAIM_INDEX: TransactionIndexType = TransactionIndexType::MAX;
 }
 
 impl Display for TransactionOutpoint {
@@ -490,17 +481,6 @@ impl Transaction {
     /// Returns the unique covenant ids the transaction claims.
     pub fn claimed_covenant_ids(&self) -> impl Iterator<Item = Hash> + '_ {
         self.outputs.iter().filter_map(|output| output.covenant.filter(CovenantBinding::is_claim).map(|binding| binding.covenant_id))
-    }
-
-    /// Returns the keys by which the transaction excludes others: the outpoints it spends and one key for each
-    /// unique covenant id it claims.
-    ///
-    /// Of two transactions that share such a key, at most one is accepted.
-    pub fn exclusive_outpoints(&self) -> impl Iterator<Item = TransactionOutpoint> + '_ {
-        self.inputs
-            .iter()
-            .map(|input| input.previous_outpoint)
-            .chain(self.claimed_covenant_ids().map(TransactionOutpoint::unique_covenant_claim))
     }
 
     /// Determines whether or not a transaction is a coinbase transaction. A coinbase

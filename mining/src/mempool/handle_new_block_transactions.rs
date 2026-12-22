@@ -81,9 +81,14 @@ impl Mempool {
 
     fn remove_double_spends(&mut self, transaction: &Transaction) -> RuleResult<()> {
         let mut transactions_to_remove = HashSet::new();
-        for outpoint in transaction.exclusive_outpoints() {
-            if let Some(redeemer_id) = self.transaction_pool.get_outpoint_owner_id(&outpoint) {
+        for input in transaction.inputs.iter() {
+            if let Some(redeemer_id) = self.transaction_pool.get_outpoint_owner_id(&input.previous_outpoint) {
                 transactions_to_remove.insert(*redeemer_id);
+            }
+        }
+        for covenant_id in transaction.claimed_covenant_ids() {
+            if let Some(claimer_id) = self.transaction_pool.get_claim_owner_id(&covenant_id) {
+                transactions_to_remove.insert(*claimer_id);
             }
         }
         transactions_to_remove.iter().try_for_each(|x| {
