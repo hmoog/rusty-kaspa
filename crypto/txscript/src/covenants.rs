@@ -58,6 +58,9 @@ pub struct CovenantsContext {
 
     /// Maps a covenant id to its shared transaction-wide context.
     pub shared_ctxs: HashMap<Hash, CovenantSharedContext>,
+
+    /// Maps an input index to the outputs that claim a unique covenant id under the covenant of that input.
+    pub claim_outputs: HashMap<usize, Vec<usize>>,
 }
 
 pub static EMPTY_COV_CONTEXT: LazyLock<CovenantsContext> = LazyLock::new(CovenantsContext::default);
@@ -76,6 +79,19 @@ impl CovenantsContext {
     /// Missing input contexts are treated as having zero authorized outputs.
     pub(crate) fn num_auth_outputs(&self, input_idx: usize) -> usize {
         self.input_ctxs.get(&input_idx).map_or(0, |ctx| ctx.auth_outputs.len())
+    }
+
+    /// Returns the absolute transaction output index of the k-th claim this input authorizes.
+    ///
+    /// Inputs that authorize no claim are treated as having zero claims.
+    pub(crate) fn auth_claim_index(&self, input_idx: usize, k: usize) -> Result<usize, CovenantsError> {
+        let claim_outputs = self.claim_outputs.get(&input_idx).map(Vec::as_slice).unwrap_or_default();
+        claim_outputs.get(k).copied().ok_or(CovenantsError::InvalidAuthClaimIndex(k, input_idx, claim_outputs.len()))
+    }
+
+    /// Returns the number of outputs that claim a unique covenant id under the covenant of this input.
+    pub(crate) fn num_auth_claims(&self, input_idx: usize) -> usize {
+        self.claim_outputs.get(&input_idx).map_or(0, Vec::len)
     }
 
     pub(crate) fn num_covenant_inputs(&self, covenant_id: Hash) -> usize {
@@ -101,7 +117,8 @@ impl CovenantsContext {
     /// Collects per-input and shared covenant relations from the transaction,
     /// validating covenant bindings and handling the continuation, genesis and
     /// claim cases. Genesis and claim outputs are validated but do not populate
-    /// covenant contexts.
+    /// the per-input and shared contexts. Claims are listed under the input that
+    /// authorizes them.
     ///
     /// Whether a claimed unique covenant id is free depends on the UTXO set and
     /// is not checked here.
@@ -134,7 +151,7 @@ impl CovenantsContext {
             if let Some(address_key) = address_key {
                 // Claim case: the covenant of the authorizing input grants the unique covenant id under the address key.
                 // The id is validated by recomputing it and is claimed by this output alone. Like a genesis, the relation
-                // is not added to the script-engine contexts.
+                // is not added to the per-input and shared contexts. It is listed among the claims of the input.
 
                 let Some(parent_covenant_id) = utxo_entry.covenant_id else {
                     return Err(CovenantsError::ClaimWithoutParentCovenant(i, auth_input_idx));
@@ -147,6 +164,8 @@ impl CovenantsContext {
                 if !claimed_ids.insert(covenant_id) {
                     return Err(CovenantsError::DuplicateUniqueCovenantClaim(i, covenant_id));
                 }
+
+                ctx.claim_outputs.entry(auth_input_idx).or_default().push(i);
 
                 continue;
             }
@@ -415,6 +434,7 @@ mod tests {
                 covenant_42,
                 CovenantSharedContext { input_indices: vec![0], output_indices: vec![0] },
             )]),
+            ..Default::default()
         };
 
         assert_eq!(actual_ctx, expected_ctx);
@@ -480,6 +500,7 @@ mod tests {
         let expected_ctx = CovenantsContext {
             input_ctxs: HashMap::new(),
             shared_ctxs: HashMap::from_iter([(covenant_42, CovenantSharedContext { input_indices: vec![0], output_indices: vec![] })]),
+            ..Default::default()
         };
 
         assert_eq!(actual_ctx, expected_ctx);
@@ -512,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn test_claim_stays_out_of_the_contexts() {
+    fn test_claim_is_listed_under_its_input_only() {
         let parent: Hash = 7u64.into();
         let key: Hash = 9u64.into();
 
@@ -526,8 +547,15 @@ mod tests {
         let expected_ctx = CovenantsContext {
             input_ctxs: HashMap::from_iter([(0, CovenantInputContext { auth_outputs: vec![0] })]),
             shared_ctxs: HashMap::from_iter([(parent, CovenantSharedContext { input_indices: vec![0], output_indices: vec![0] })]),
+            claim_outputs: HashMap::from_iter([(0, vec![1])]),
         };
         assert_eq!(actual_ctx, expected_ctx);
+
+        assert_eq!(actual_ctx.num_auth_claims(0), 1);
+        assert_eq!(actual_ctx.auth_claim_index(0, 0), Ok(1));
+        assert_eq!(actual_ctx.auth_claim_index(0, 1), Err(CovenantsError::InvalidAuthClaimIndex(1, 0, 1)));
+        assert_eq!(actual_ctx.num_auth_claims(1), 0);
+        assert_eq!(actual_ctx.auth_claim_index(1, 0), Err(CovenantsError::InvalidAuthClaimIndex(0, 1, 0)));
     }
 
     #[test]

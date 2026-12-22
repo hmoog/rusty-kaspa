@@ -4462,24 +4462,6 @@
   ],
   [
     "1",
-    "IF 0xdb ELSE 1 ENDIF",
-    "",
-    "BAD_OPCODE"
-  ],
-  [
-    "1",
-    "IF 0xdc ELSE 1 ENDIF",
-    "",
-    "BAD_OPCODE"
-  ],
-  [
-    "1",
-    "IF 0xdd ELSE 1 ENDIF",
-    "",
-    "BAD_OPCODE"
-  ],
-  [
-    "1",
     "IF 0xde ELSE 1 ENDIF",
     "",
     "BAD_OPCODE"

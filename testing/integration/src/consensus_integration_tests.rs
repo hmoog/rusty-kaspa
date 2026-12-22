@@ -3275,13 +3275,17 @@ async fn unique_covenant_id_reorg_test() {
     consensus.shutdown(wait_handles);
 }
 
-/// Tests that the script of the parent covenant decides which unique covenant id is claimed under it. The script
-/// recomputes the id the covenant grants under one address key and compares it with the id of the first output.
+/// Tests that the script of the parent covenant decides which unique covenant ids are claimed under it. The script
+/// reads the claims its input authorizes: it allows one claim, under one address key, and recomputes the id the
+/// covenant grants under that key.
 #[tokio::test]
 async fn unique_covenant_id_parent_script_test() {
     use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
     use kaspa_consensus_core::tx::CovenantBinding;
-    use kaspa_txscript::opcodes::codes::{OpBlake2bWithKey, OpInputCovenantId, OpOutputCovenantId, OpTxInputIndex};
+    use kaspa_txscript::opcodes::codes::{
+        OpAuthClaimCount, OpAuthClaimIdx, OpBlake2bWithKey, OpDup, OpEqualVerify, OpInputCovenantId, OpNumEqualVerify,
+        OpOutputAddressKey, OpOutputCovenantId, OpTxInputIndex,
+    };
 
     init_allocator_with_default_settings();
 
@@ -3290,12 +3294,39 @@ async fn unique_covenant_id_parent_script_test() {
     let other_key = Hash::from_bytes([0x5b; 32]);
 
     let parent_script = ScriptBuilder::new()
-        // The covenant id this input carries
+        // This input authorizes exactly one claim
+        .add_op(OpTxInputIndex)
+        .unwrap()
+        .add_op(OpAuthClaimCount)
+        .unwrap()
+        .add_op(OpTrue)
+        .unwrap()
+        .add_op(OpNumEqualVerify)
+        .unwrap()
+        // which the output at this index makes
+        .add_op(OpTxInputIndex)
+        .unwrap()
+        .add_op(Op0)
+        .unwrap()
+        .add_op(OpAuthClaimIdx)
+        .unwrap()
+        // under the one key the script allows
+        .add_op(OpDup)
+        .unwrap()
+        .add_op(OpOutputAddressKey)
+        .unwrap()
+        .add_data(&granted_key.as_bytes())
+        .unwrap()
+        .add_op(OpEqualVerify)
+        .unwrap()
+        // The id the output carries
+        .add_op(OpOutputCovenantId)
+        .unwrap()
+        // is the one the covenant of this input grants under the key
         .add_op(OpTxInputIndex)
         .unwrap()
         .add_op(OpInputCovenantId)
         .unwrap()
-        // The id it grants under the one key the script allows
         .add_data(&granted_key.as_bytes())
         .unwrap()
         .add_op(OpCat)
@@ -3303,11 +3334,6 @@ async fn unique_covenant_id_parent_script_test() {
         .add_data(b"UniqueCovenantID")
         .unwrap()
         .add_op(OpBlake2bWithKey)
-        .unwrap()
-        // must be the id the first output carries
-        .add_op(Op0)
-        .unwrap()
-        .add_op(OpOutputCovenantId)
         .unwrap()
         .add_op(OpEqual)
         .unwrap()
@@ -3344,19 +3370,24 @@ async fn unique_covenant_id_parent_script_test() {
     consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
     let wait_handles = consensus.init();
 
-    // Builds a transaction that spends the parent output into a claim under the given key and validates it
-    // against the virtual UTXO set, which also populates its storage mass
-    let claim = |address_key: Hash| {
+    // Builds a transaction that spends the parent output into one claim per given key and validates it against the
+    // virtual UTXO set, which also populates its storage mass
+    let claim = |address_keys: &[Hash]| {
         let (outpoint, entry) = &initial_utxo_collection[0];
-        let output = TransactionOutput::with_covenant(
-            entry.amount - 5000,
-            ScriptPublicKey::from_vec(0, vec![OpTrue]),
-            Some(CovenantBinding::claim(0, parent_covenant_id, address_key)),
-        );
+        let outputs = address_keys
+            .iter()
+            .map(|address_key| {
+                TransactionOutput::with_covenant(
+                    (entry.amount - 5000) / address_keys.len() as u64,
+                    ScriptPublicKey::from_vec(0, vec![OpTrue]),
+                    Some(CovenantBinding::claim(0, parent_covenant_id, *address_key)),
+                )
+            })
+            .collect();
         let tx = Transaction::new(
             TX_VERSION_UNIQUE_COVENANTS,
-            vec![TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 20)],
-            vec![output],
+            vec![TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 40)],
+            outputs,
             0,
             SUBNETWORK_ID_NATIVE,
             0,
@@ -3368,11 +3399,15 @@ async fn unique_covenant_id_parent_script_test() {
     };
 
     // The parent refuses a claim under a key its script does not allow
-    let (_, result) = claim(other_key);
+    let (_, result) = claim(&[other_key]);
     assert!(matches!(result, Err(TxRuleError::SignatureEmpty(_))), "result = {result:?}");
 
-    // and authorizes the claim under the key it allows
-    let (claim_tx, result) = claim(granted_key);
+    // and a second claim next to the one it allows
+    let (_, result) = claim(&[granted_key, other_key]);
+    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(_))), "result = {result:?}");
+
+    // It authorizes the one claim under the key it allows
+    let (claim_tx, result) = claim(&[granted_key]);
     result.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");

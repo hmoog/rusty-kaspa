@@ -1505,9 +1505,55 @@ opcode_list! {
 
     }
 
-    opcode OpUnknown219<0xdb, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown220<0xdc, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown221<0xdd, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
+    opcode OpAuthClaimCount<0xdb, 1>(self, vm) {
+        match vm.script_source {
+            ScriptSource::TxInput{tx, ..} => {
+                let [input_idx]: [i32; 1] = vm.dstack.pop_items()?;
+                let input_idx = i32_to_usize(input_idx)?;
+                if input_idx >= tx.inputs().len() {
+                    return Err(TxScriptError::InvalidInputIndex(input_idx.try_into().expect("casted above"), tx.inputs().len()));
+                }
+                let count = vm.covenants_ctx.num_auth_claims(input_idx);
+                push_number(count as i64, vm)
+            },
+            _ => Err(TxScriptError::InvalidSource("OpAuthClaimCount only applies to transaction inputs".to_string()))
+        }
+
+
+    }
+
+    opcode OpAuthClaimIdx<0xdc, 1>(self, vm) {
+        match vm.script_source {
+            ScriptSource::TxInput{tx, ..} => {
+                let [input_idx, k] = i32s_to_usizes(vm.dstack.pop_items()?)?;
+                if input_idx >= tx.inputs().len() {
+                    return Err(TxScriptError::InvalidInputIndex(input_idx.try_into().expect("casted above"), tx.inputs().len()));
+                }
+                let output_idx = vm.covenants_ctx.auth_claim_index(input_idx, k)?;
+                push_number(output_idx as i64, vm)
+            },
+            _ => Err(TxScriptError::InvalidSource("OpAuthClaimIdx only applies to transaction inputs".to_string()))
+        }
+
+
+    }
+
+    opcode OpOutputAddressKey<0xdd, 1>(self, vm) {
+        match vm.script_source {
+            ScriptSource::TxInput{tx, ..} => {
+                let [idx]: [i32; 1] = vm.dstack.pop_items()?;
+                let idx = i32_to_usize(idx)?;
+                let output = tx.outputs().get(idx).ok_or_else(|| TxScriptError::InvalidOutputIndex(idx as i32, tx.outputs().len()))?;
+                // An output that claims no unique covenant id has no address key, which reads as the empty array
+                let address_key = output.covenant.and_then(|c| c.address_key).map(|key| key.as_bytes().to_vec()).unwrap_or_default();
+                push_data(address_key, vm)
+            },
+            _ => Err(TxScriptError::InvalidSource("OpOutputAddressKey only applies to transaction inputs".to_string()))
+        }
+
+
+    }
+
     opcode OpUnknown222<0xde, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpUnknown223<0xdf, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpUnknown224<0xe0, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
@@ -1695,9 +1741,6 @@ mod test {
     fn test_opcode_invalid() {
         let tests: Vec<Box<dyn OpCodeImplementation<PopulatedTransaction, SigHashReusedValuesUnsync>>> = vec![
             opcodes::OpUnknown202::empty().expect("Should accept empty"),
-            opcodes::OpUnknown219::empty().expect("Should accept empty"),
-            opcodes::OpUnknown220::empty().expect("Should accept empty"),
-            opcodes::OpUnknown221::empty().expect("Should accept empty"),
             opcodes::OpUnknown222::empty().expect("Should accept empty"),
             opcodes::OpUnknown223::empty().expect("Should accept empty"),
             opcodes::OpUnknown224::empty().expect("Should accept empty"),
