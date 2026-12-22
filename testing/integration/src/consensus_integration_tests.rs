@@ -3135,3 +3135,106 @@ async fn unique_covenant_id_test() {
 
     consensus.shutdown(wait_handles);
 }
+
+/// Tests that the script of the parent covenant decides which unique covenant id is claimed under it. The script
+/// recomputes the id the covenant grants under one address key and compares it with the id of the first output.
+#[tokio::test]
+async fn unique_covenant_id_parent_script_test() {
+    use kaspa_consensus_core::tx::CovenantBinding;
+    use kaspa_txscript::opcodes::codes::{OpBlake2bWithKey, OpInputCovenantId, OpOutputCovenantId, OpTxInputIndex};
+
+    init_allocator_with_default_settings();
+
+    let parent_covenant_id = Hash::from_bytes([0x50; 32]);
+    let granted_key = Hash::from_bytes([0x5a; 32]);
+    let other_key = Hash::from_bytes([0x5b; 32]);
+
+    let parent_script = ScriptBuilder::new()
+        // The covenant id this input carries
+        .add_op(OpTxInputIndex)
+        .unwrap()
+        .add_op(OpInputCovenantId)
+        .unwrap()
+        // The id it grants under the one key the script allows
+        .add_data(&granted_key.as_bytes())
+        .unwrap()
+        .add_op(OpCat)
+        .unwrap()
+        .add_data(b"UniqueCovenantID")
+        .unwrap()
+        .add_op(OpBlake2bWithKey)
+        .unwrap()
+        // must be the id the first output carries
+        .add_op(Op0)
+        .unwrap()
+        .add_op(OpOutputCovenantId)
+        .unwrap()
+        .add_op(OpEqual)
+        .unwrap()
+        .drain();
+
+    let initial_utxo_collection = [(
+        TransactionOutpoint::new(1.into(), 0),
+        UtxoEntry {
+            amount: 100 * SOMPI_PER_KASPA,
+            script_public_key: ScriptPublicKey::from_vec(0, parent_script),
+            block_daa_score: 0,
+            is_coinbase: false,
+            covenant_id: Some(parent_covenant_id),
+        },
+    )];
+
+    let config = ConfigBuilder::new(DEVNET_PARAMS)
+        .skip_proof_of_work()
+        .edit_consensus_params(|p| {
+            let mut genesis_multiset = MuHash::new();
+            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
+                genesis_multiset.add_utxo(outpoint, utxo);
+            });
+            p.genesis.utxo_commitment = genesis_multiset.finalize();
+            let genesis_header: Header = (&p.genesis).into();
+            p.genesis.hash = genesis_header.hash;
+        })
+        .build();
+
+    let consensus = TestConsensus::new(&config);
+    let mut genesis_multiset = MuHash::new();
+    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
+    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
+    let wait_handles = consensus.init();
+
+    // Builds a transaction that spends the parent output into a claim under the given key and validates it
+    // against the virtual UTXO set, which also populates its storage mass
+    let claim = |address_key: Hash| {
+        let (outpoint, entry) = &initial_utxo_collection[0];
+        let output = TransactionOutput::with_covenant(
+            entry.amount - 5000,
+            ScriptPublicKey::from_vec(0, vec![OpTrue]),
+            Some(CovenantBinding::claim(0, parent_covenant_id, address_key)),
+        );
+        let tx = Transaction::new(
+            TX_VERSION_TOCCATA,
+            vec![TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 20)],
+            vec![output],
+            0,
+            SUBNETWORK_ID_NATIVE,
+            0,
+            vec![],
+        );
+        let mut tx = MutableTransaction::from_tx(tx);
+        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
+        (tx.tx.unwrap_or_clone(), result)
+    };
+
+    // The parent refuses a claim under a key its script does not allow
+    let (_, result) = claim(other_key);
+    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(_))), "result = {result:?}");
+
+    // and authorizes the claim under the key it allows
+    let (claim_tx, result) = claim(granted_key);
+    result.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+
+    consensus.shutdown(wait_handles);
+}
