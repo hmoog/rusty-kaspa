@@ -275,7 +275,7 @@ pub enum Opcodes {
     OpBlake3WithKey = 0xda,
     OpAuthClaimCount = 0xdb,
     OpAuthClaimIdx = 0xdc,
-    OpOutputAddressKey = 0xdd,
+    OpUnknown221 = 0xdd,
     OpUnknown222 = 0xde,
     OpUnknown223 = 0xdf,
     OpUnknown224 = 0xe0,

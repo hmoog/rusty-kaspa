@@ -3276,15 +3276,14 @@ async fn unique_covenant_id_reorg_test() {
 }
 
 /// Tests that the script of the parent covenant decides which unique covenant ids are claimed under it. The script
-/// reads the claims its input authorizes: it allows one claim, under one address key, and recomputes the id the
-/// covenant grants under that key.
+/// reads the claims its input authorizes: it allows one claim, whose id must be the one the covenant grants under
+/// one address key.
 #[tokio::test]
 async fn unique_covenant_id_parent_script_test() {
     use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
     use kaspa_consensus_core::tx::CovenantBinding;
     use kaspa_txscript::opcodes::codes::{
-        OpAuthClaimCount, OpAuthClaimIdx, OpBlake2bWithKey, OpDup, OpEqualVerify, OpInputCovenantId, OpNumEqualVerify,
-        OpOutputAddressKey, OpOutputCovenantId, OpTxInputIndex,
+        OpAuthClaimCount, OpAuthClaimIdx, OpBlake2bWithKey, OpInputCovenantId, OpNumEqualVerify, OpOutputCovenantId, OpTxInputIndex,
     };
 
     init_allocator_with_default_settings();
@@ -3310,19 +3309,10 @@ async fn unique_covenant_id_parent_script_test() {
         .unwrap()
         .add_op(OpAuthClaimIdx)
         .unwrap()
-        // under the one key the script allows
-        .add_op(OpDup)
-        .unwrap()
-        .add_op(OpOutputAddressKey)
-        .unwrap()
-        .add_data(&granted_key.as_bytes())
-        .unwrap()
-        .add_op(OpEqualVerify)
-        .unwrap()
         // The id the output carries
         .add_op(OpOutputCovenantId)
         .unwrap()
-        // is the one the covenant of this input grants under the key
+        // is the one the covenant of this input grants under the one key the script allows
         .add_op(OpTxInputIndex)
         .unwrap()
         .add_op(OpInputCovenantId)
