@@ -3026,6 +3026,7 @@ async fn unique_covenant_id_test() {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
+            p.unique_covenants_activation = ForkActivation::always();
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3187,6 +3188,85 @@ async fn unique_covenant_id_test() {
     consensus.shutdown(wait_handles);
 }
 
+/// Tests that a transaction of version 2 is accepted from the activation DAA score on.
+#[tokio::test]
+async fn unique_covenant_id_activation_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
+    use kaspa_consensus_core::tx::CovenantBinding;
+
+    init_allocator_with_default_settings();
+
+    const BLOCKS_UNTIL_ACTIVATION: u64 = 5;
+
+    let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
+    let parent_covenant_id = Hash::from_bytes([0x50; 32]);
+    let parent_outpoint = TransactionOutpoint::new(1.into(), 0);
+    let amount = 100 * SOMPI_PER_KASPA;
+    let initial_utxo_collection = [(parent_outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(parent_covenant_id)))];
+
+    let config = ConfigBuilder::new(DEVNET_PARAMS)
+        .skip_proof_of_work()
+        .edit_consensus_params(|p| {
+            p.unique_covenants_activation = ForkActivation::new(p.genesis.daa_score + BLOCKS_UNTIL_ACTIVATION);
+            let mut genesis_multiset = MuHash::new();
+            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
+                genesis_multiset.add_utxo(outpoint, utxo);
+            });
+            p.genesis.utxo_commitment = genesis_multiset.finalize();
+            let genesis_header: Header = (&p.genesis).into();
+            p.genesis.hash = genesis_header.hash;
+        })
+        .build();
+
+    let consensus = TestConsensus::new(&config);
+    let mut genesis_multiset = MuHash::new();
+    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
+    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
+    let wait_handles = consensus.init();
+
+    // Builds a version 2 transaction that claims a unique covenant id and validates it against the virtual UTXO set
+    let claim = || {
+        let binding = CovenantBinding::claim(0, parent_covenant_id, Hash::from_bytes([0x5a; 32]));
+        let tx = Transaction::new(
+            TX_VERSION_UNIQUE_COVENANTS,
+            vec![TransactionInput::new_with_compute_budget(parent_outpoint, vec![], 0, 0)],
+            vec![TransactionOutput::with_covenant(amount - 5000, op_true_spk.clone(), Some(binding))],
+            0,
+            SUBNETWORK_ID_NATIVE,
+            0,
+            vec![],
+        );
+        let mut tx = MutableTransaction::from_tx(tx);
+        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
+        (tx.tx.unwrap_or_clone(), result)
+    };
+
+    // Before the activation the version is unknown, to the mempool and in a block
+    let (claim_tx, result) = claim();
+    assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_UNIQUE_COVENANTS)));
+    let status = consensus.add_utxo_valid_block_with_parents(100.into(), vec![config.genesis.hash], vec![claim_tx]).await;
+    assert!(
+        matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_UNIQUE_COVENANTS)))),
+        "status = {status:?}"
+    );
+
+    // A chain of empty blocks reaches the activation DAA score
+    let mut tip = config.genesis.hash;
+    for i in 1..=BLOCKS_UNTIL_ACTIVATION {
+        let status = consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await;
+        assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+        tip = i.into();
+    }
+
+    // From there on the transaction is accepted
+    let (claim_tx, result) = claim();
+    result.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(200.into(), vec![tip], vec![claim_tx]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+
+    consensus.shutdown(wait_handles);
+}
+
 /// Tests that the index of unique covenant ids follows the virtual UTXO set through a reorg: a claim that leaves
 /// the selected chain leaves the index, and returns to it when its chain is selected again.
 #[tokio::test]
@@ -3210,6 +3290,7 @@ async fn unique_covenant_id_reorg_test() {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
+            p.unique_covenants_activation = ForkActivation::always();
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3344,6 +3425,7 @@ async fn unique_covenant_id_parent_script_test() {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
+            p.unique_covenants_activation = ForkActivation::always();
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);

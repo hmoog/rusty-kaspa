@@ -61,7 +61,8 @@ If the file cannot be read or parsed, `kaspad` prints the error and exits.
     "lanes_per_block": 16,
     "gas_per_lane": 500000
   },
-  "crescendo_activation": 0
+  "crescendo_activation": 0,
+  "unique_covenants_activation": 0
 }
 ```
 
@@ -96,6 +97,7 @@ The `blockrate` field must either be absent or provided in full with all subfiel
 | pruning_proof_m                             | Pruning proof M parameter                        |
 | blockrate                                   | Blockrate-related parameters            |
 | crescendo_activation                        | Crescendo DAA score                        |
+| unique_covenants_activation                 | Unique covenants DAA score                 |
 
 **blockrate sub-fields:**
 

@@ -347,6 +347,7 @@ mod tests {
             Default::default(),
             MassCalculator::new(0, 0, 0),
             params.mass_per_sig_op,
+            params.unique_covenants_activation,
         );
 
         let schnorr_key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &[7u8; 32]).unwrap();
