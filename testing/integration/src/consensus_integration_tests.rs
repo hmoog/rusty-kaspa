@@ -3244,7 +3244,8 @@ async fn unique_covenant_id_activation_test() {
     // Before the activation the version is unknown, to the mempool and in a block
     let (claim_tx, result) = claim();
     assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_UNIQUE_COVENANTS)));
-    let status = consensus.add_utxo_valid_block_with_parents(100.into(), vec![config.genesis.hash], vec![claim_tx]).await;
+    let block = consensus.build_block_with_parents_and_transactions(100.into(), vec![config.genesis.hash], vec![claim_tx]);
+    let status = consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await;
     assert!(
         matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_UNIQUE_COVENANTS)))),
         "status = {status:?}"
