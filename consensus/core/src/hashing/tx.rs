@@ -128,15 +128,12 @@ fn write_output<T: HasherBase>(hasher: &mut T, output: &TransactionOutput, versi
         .write_var_bytes(output.script_public_key.script());
 
     if version >= 1 {
-        // One byte tells the three shapes apart: no binding, a binding, and a binding that claims a unique covenant id.
-        match &output.covenant {
-            None => {
-                hasher.write_u8(0);
-            }
-            Some(covenant) => {
-                hasher.write_u8(if covenant.is_claim() { 2 } else { 1 });
-                hasher.write_u16(covenant.authorizing_input);
-                hasher.update(covenant.covenant_id);
+        hasher.write_bool(output.covenant.is_some());
+        if let Some(covenant) = &output.covenant {
+            hasher.write_u16(covenant.authorizing_input);
+            hasher.update(covenant.covenant_id);
+            if version >= 2 {
+                hasher.write_bool(covenant.address_key.is_some());
                 if let Some(address_key) = covenant.address_key {
                     hasher.update(address_key);
                 }
@@ -450,7 +447,7 @@ mod tests {
         let claim = CovenantBinding { address_key: Some(Hash::from_u64_word(2)), ..binding };
         let tx = |covenant: CovenantBinding| {
             let output = TransactionOutput::with_covenant(1564, ScriptPublicKey::new(0, scriptvec![1, 2, 3]), Some(covenant));
-            Transaction::new(1, Vec::new(), vec![output], 0, SubnetworkId::from_byte(0), 0, Vec::new())
+            Transaction::new(2, Vec::new(), vec![output], 0, SubnetworkId::from_byte(0), 0, Vec::new())
         };
 
         assert_ne!(tx(binding).id(), tx(claim).id());

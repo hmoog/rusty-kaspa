@@ -105,6 +105,9 @@ pub enum TxRuleError {
     #[error("transaction output #{0} has covenant field but transaction version is 0")]
     CovenantBindingInV0(usize),
 
+    #[error("transaction output #{0} has an address key in its covenant binding but transaction version is below 2")]
+    AddressKeyBelowV2(usize),
+
     #[error("transaction input #{0} has a sig op count field with value {1} in version 1 transaction")]
     SigopCountInV1(usize, u8),
 

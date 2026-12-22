@@ -2973,12 +2973,13 @@ async fn peer_chosen_non_pruning_point_cannot_become_virtual_utxo_anchor() {
 }
 
 /// Tests unique covenant ids from claim to end:
-/// 1. An output claims the id its authorizing input's covenant grants under an address key
+/// 1. An output of a version 2 transaction claims the id its authorizing input's covenant grants under an address key
 /// 2. No second claim is accepted while an unspent output carries the id
-/// 3. The id passes to at most one output
+/// 3. The id passes to at most one output, whatever the version of the spending transaction
 /// 4. Spending the output without a successor ends the id, which can then be claimed again
 #[tokio::test]
 async fn unique_covenant_id_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
     use kaspa_consensus_core::hashing::covenant_id::unique_covenant_id;
     use kaspa_consensus_core::tx::CovenantBinding;
 
@@ -3030,9 +3031,9 @@ async fn unique_covenant_id_test() {
 
     // Builds a transaction that spends one output and validates it against the virtual UTXO set, which also
     // populates its storage mass
-    let build = |outpoint: TransactionOutpoint, outputs: Vec<TransactionOutput>| {
+    let build = |version: u16, outpoint: TransactionOutpoint, outputs: Vec<TransactionOutput>| {
         let tx = Transaction::new(
-            TX_VERSION_TOCCATA,
+            version,
             vec![TransactionInput::new_with_compute_budget(outpoint, vec![], 0, 0)],
             outputs,
             0,
@@ -3046,6 +3047,7 @@ async fn unique_covenant_id_test() {
     };
     let claim = |parent_output: usize| {
         build(
+            TX_VERSION_UNIQUE_COVENANTS,
             initial_utxo_collection[parent_output].0,
             vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, address_key))],
         )
@@ -3056,6 +3058,14 @@ async fn unique_covenant_id_test() {
         let record = TransactionOutpoint::unique_covenant(unique_id);
         consensus.get_virtual_utxos(None, usize::MAX, false).iter().any(|(outpoint, _)| *outpoint == record)
     };
+
+    // A version 1 transaction cannot claim
+    let (_, result) = build(
+        TX_VERSION_TOCCATA,
+        initial_utxo_collection[0].0,
+        vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, address_key))],
+    );
+    assert_eq!(result, Err(TxRuleError::AddressKeyBelowV2(0)));
 
     // A block cannot hold two claims of one id, even though each is valid by itself
     let (first_claim_tx, result) = claim(0);
@@ -3070,6 +3080,7 @@ async fn unique_covenant_id_test() {
 
     // The first parent output continues its covenant and claims the unique id
     let (claim_tx, result) = build(
+        TX_VERSION_UNIQUE_COVENANTS,
         initial_utxo_collection[0].0,
         vec![
             bound(amount / 2, CovenantBinding::new(0, parent_covenant_id)),
@@ -3085,20 +3096,24 @@ async fn unique_covenant_id_test() {
     let (_, result) = claim(1);
     assert_eq!(result, Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(unique_id)));
 
-    // The claimed output cannot pass the id to two outputs
+    // The claimed output cannot pass the id to two outputs, in a transaction of either version
     let unique_outpoint = TransactionOutpoint::new(claim_tx.id(), 1);
     let unique_amount = claim_tx.outputs[1].value;
-    let (_, result) = build(
-        unique_outpoint,
-        vec![
-            bound(unique_amount / 2, CovenantBinding::new(0, unique_id)),
-            bound(unique_amount / 2 - fee, CovenantBinding::new(0, unique_id)),
-        ],
-    );
-    assert_eq!(result, Err(TxRuleError::UniqueCovenantIdDuplicated(unique_id, 2)));
+    for version in [TX_VERSION_TOCCATA, TX_VERSION_UNIQUE_COVENANTS] {
+        let (_, result) = build(
+            version,
+            unique_outpoint,
+            vec![
+                bound(unique_amount / 2, CovenantBinding::new(0, unique_id)),
+                bound(unique_amount / 2 - fee, CovenantBinding::new(0, unique_id)),
+            ],
+        );
+        assert_eq!(result, Err(TxRuleError::UniqueCovenantIdDuplicated(unique_id, 2)));
+    }
 
-    // It passes the id to one output, and the id stays claimed
-    let (continue_tx, result) = build(unique_outpoint, vec![bound(unique_amount - fee, CovenantBinding::new(0, unique_id))]);
+    // A version 1 transaction passes the id to one output, and the id stays claimed
+    let (continue_tx, result) =
+        build(TX_VERSION_TOCCATA, unique_outpoint, vec![bound(unique_amount - fee, CovenantBinding::new(0, unique_id))]);
     result.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(2.into(), vec![1.into()], vec![continue_tx.clone()]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
@@ -3108,6 +3123,7 @@ async fn unique_covenant_id_test() {
 
     // Spending that output without a successor ends the id
     let (release_tx, result) = build(
+        TX_VERSION_TOCCATA,
         TransactionOutpoint::new(continue_tx.id(), 0),
         vec![TransactionOutput::new(continue_tx.outputs[0].value - fee, op_true_spk.clone())],
     );
@@ -3140,6 +3156,7 @@ async fn unique_covenant_id_test() {
 /// recomputes the id the covenant grants under one address key and compares it with the id of the first output.
 #[tokio::test]
 async fn unique_covenant_id_parent_script_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
     use kaspa_consensus_core::tx::CovenantBinding;
     use kaspa_txscript::opcodes::codes::{OpBlake2bWithKey, OpInputCovenantId, OpOutputCovenantId, OpTxInputIndex};
 
@@ -3213,7 +3230,7 @@ async fn unique_covenant_id_parent_script_test() {
             Some(CovenantBinding::claim(0, parent_covenant_id, address_key)),
         );
         let tx = Transaction::new(
-            TX_VERSION_TOCCATA,
+            TX_VERSION_UNIQUE_COVENANTS,
             vec![TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 20)],
             vec![output],
             0,

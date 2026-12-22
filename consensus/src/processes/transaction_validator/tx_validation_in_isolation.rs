@@ -2,7 +2,7 @@ use super::{
     TransactionValidator,
     errors::{TxResult, TxRuleError},
 };
-use crate::constants::{MAX_SOMPI, TX_VERSION_TOCCATA};
+use crate::constants::{MAX_SOMPI, TX_VERSION_TOCCATA, TX_VERSION_UNIQUE_COVENANTS};
 use kaspa_consensus_core::subnets::{
     CoinbaseSubnetwork, NativeSubnetwork, SUBNETWORK_NAMESPACE_LEN, SUBNETWORK_ZERO_TAIL_LEN, Subnetwork,
 };
@@ -138,7 +138,7 @@ fn check_gas(tx: &Transaction) -> TxResult<()> {
 }
 
 fn check_transaction_version(tx: &Transaction) -> TxResult<()> {
-    if tx.version > TX_VERSION_TOCCATA {
+    if tx.version > TX_VERSION_UNIQUE_COVENANTS {
         return Err(TxRuleError::UnknownTxVersion(tx.version));
     }
     Ok(())
@@ -211,17 +211,25 @@ fn check_tx_version_specific_fields(tx: &Transaction) -> TxResult<()> {
         }
     }
 
+    if tx.version < TX_VERSION_UNIQUE_COVENANTS {
+        for (i, output) in tx.outputs.iter().enumerate() {
+            if output.covenant.is_some_and(|covenant| covenant.is_claim()) {
+                return Err(TxRuleError::AddressKeyBelowV2(i));
+            }
+        }
+    }
+
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use kaspa_consensus_core::{
-        constants::{TX_VERSION, TX_VERSION_TOCCATA},
+        constants::{TX_VERSION, TX_VERSION_TOCCATA, TX_VERSION_UNIQUE_COVENANTS},
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE, SubnetworkId},
         tx::{
-            ComputeCommit, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint, TransactionOutput,
-            scriptvec,
+            ComputeCommit, CovenantBinding, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint,
+            TransactionOutput, scriptvec,
         },
     };
     use kaspa_core::assert_match;
@@ -381,8 +389,19 @@ mod tests {
         tx.inputs[0].compute_commit = ComputeCommit::ComputeBudget(1.into());
         assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::ComputeBudgetInV0(_, _)));
 
+        // A covenant binding carries an address key from version 2 on
+        let mut tx = valid_tx.clone();
+        tx.version = TX_VERSION_TOCCATA;
+        tx.inputs[0].compute_commit = ComputeCommit::ComputeBudget(1.into());
+        tx.outputs[0].covenant = Some(CovenantBinding::new(0, 1u64.into()));
+        assert_match!(tv.validate_tx_in_isolation(&tx), Ok(()));
+        tx.outputs[0].covenant = Some(CovenantBinding::claim(0, 1u64.into(), 2u64.into()));
+        assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::AddressKeyBelowV2(0)));
+        tx.version = TX_VERSION_UNIQUE_COVENANTS;
+        assert_match!(tv.validate_tx_in_isolation(&tx), Ok(()));
+
         let mut tx = valid_tx;
-        tx.version = TX_VERSION_TOCCATA + 1;
+        tx.version = TX_VERSION_UNIQUE_COVENANTS + 1;
         assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::UnknownTxVersion(_)));
     }
 

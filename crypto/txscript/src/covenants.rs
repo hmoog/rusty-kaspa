@@ -502,7 +502,7 @@ mod tests {
             .map(|binding| TransactionOutput { value: 100, script_public_key: Default::default(), covenant: Some(binding) })
             .collect();
 
-        let mut tx = Transaction::new(1, inputs, outputs, 0, SubnetworkId::default(), 0, vec![]);
+        let mut tx = Transaction::new(2, inputs, outputs, 0, SubnetworkId::default(), 0, vec![]);
         tx.finalize();
         (tx, utxos)
     }

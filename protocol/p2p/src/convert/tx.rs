@@ -212,6 +212,12 @@ impl TryFrom<protowire::TransactionMessage> for Transaction {
                     if version == 0 {
                         output.covenant = None;
                     }
+                    if version == 1
+                        && let Some(covenant) = output.covenant.as_mut()
+                    {
+                        // The id of a version 1 transaction does not commit to an address key
+                        covenant.address_key = None;
+                    }
                     output.try_into()
                 })
                 .collect::<Result<Vec<TransactionOutput>, Self::Error>>()?,
@@ -251,6 +257,24 @@ mod tests {
         assert!(outbound_v1.outputs[0].covenant.is_some());
         let received_v1 = Transaction::try_from(outbound_v1).unwrap();
         assert_eq!(received_v1.outputs[0].covenant, Some(binding));
+    }
+
+    #[test]
+    fn test_transaction_message_ignores_v1_address_key() {
+        let claim = CovenantBinding::claim(0, Hash::from_bytes([7; 32]), Hash::from_bytes([8; 32]));
+        let output = TransactionOutput::with_covenant(1000, ScriptPublicKey::default(), Some(claim));
+        let tx = Transaction::new(1, vec![], vec![output], 0, SubnetworkId::default(), 0, vec![]);
+
+        let inbound: protowire::TransactionMessage = (&tx).into();
+        assert!(inbound.outputs[0].covenant.as_ref().unwrap().address_key.is_some());
+        let received = Transaction::try_from(inbound).unwrap();
+        assert_eq!(received.outputs[0].covenant, Some(CovenantBinding::new(0, claim.covenant_id)));
+
+        let mut v2 = tx;
+        v2.version = 2;
+        let outbound_v2: protowire::TransactionMessage = (&v2).into();
+        let received_v2 = Transaction::try_from(outbound_v2).unwrap();
+        assert_eq!(received_v2.outputs[0].covenant, Some(claim));
     }
 
     #[test]
@@ -308,10 +332,10 @@ mod tests {
             // Non-coinbase transactions are capped by block transient mass limit
             let consensus_max_non_coinbase_bytes = (params.block_mass_limits.transient / TRANSIENT_BYTE_TO_MASS_FACTOR) as usize;
 
-            // Maximal version 1 coinbase transaction before virtual validation
+            // Maximal version 2 coinbase transaction before virtual validation
             let max_coinbase_outputs = params.ghostdag_k() as usize + 2;
             let max_coinbase_tx = Transaction::new(
-                1,
+                2,
                 vec![],
                 (0..max_coinbase_outputs)
                     .map(|_| {
