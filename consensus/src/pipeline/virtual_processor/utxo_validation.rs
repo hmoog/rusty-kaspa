@@ -470,11 +470,21 @@ impl VirtualStateProcessor {
             }
         }
 
+        // The successors of all unique covenant ids the inputs carry are counted in one pass over the outputs
+        let mut successors: std::collections::HashMap<Hash, usize> =
+            tx.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()).map(|covenant_id| (covenant_id, 0)).collect();
+        if successors.is_empty() {
+            return Ok(());
+        }
+        for binding in tx.outputs().iter().filter_map(|output| output.covenant) {
+            if let Some(count) = successors.get_mut(&binding.covenant_id) {
+                *count += 1;
+            }
+        }
         for covenant_id in tx.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()) {
-            let successors =
-                tx.outputs().iter().filter(|output| output.covenant.is_some_and(|binding| binding.covenant_id == covenant_id)).count();
-            if successors > 1 {
-                return Err(TxRuleError::UniqueCovenantIdDuplicated(covenant_id, successors));
+            let count = successors[&covenant_id];
+            if count > 1 {
+                return Err(TxRuleError::UniqueCovenantIdDuplicated(covenant_id, count));
             }
         }
 

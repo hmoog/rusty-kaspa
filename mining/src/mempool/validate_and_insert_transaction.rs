@@ -12,7 +12,7 @@ use crate::mempool::{
 use kaspa_consensus_core::{
     api::ConsensusApi,
     constants::UNACCEPTED_DAA_SCORE,
-    tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, UtxoEntry},
+    tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, VerifiableTransaction},
 };
 use kaspa_core::{debug, info};
 
@@ -184,13 +184,21 @@ impl Mempool {
                 for (i, input) in orphan.mtx.tx.inputs.iter().enumerate() {
                     if input.previous_outpoint == outpoint {
                         if orphan.mtx.entries[i].is_none() {
-                            let entry = UtxoEntry::new(
-                                output.value,
-                                output.script_public_key.clone(),
-                                UNACCEPTED_DAA_SCORE,
-                                false,
-                                output.covenant.map(|x| x.covenant_id),
-                            );
+                            // A transaction the pool holds has its input entries, so the entry is marked as the UTXO
+                            // set will mark it. Any other transaction comes from a block, and only a claim is told
+                            // from its outputs alone.
+                            let entry = match self.transaction_pool.get(&transaction_id) {
+                                Some(parent) => parent
+                                    .mtx
+                                    .as_verifiable()
+                                    .output_utxo_entry(outpoint.index as usize, UNACCEPTED_DAA_SCORE)
+                                    .expect("the transaction has this output"),
+                                None => output.utxo_entry(
+                                    UNACCEPTED_DAA_SCORE,
+                                    false,
+                                    output.covenant.is_some_and(|binding| binding.is_claim()),
+                                ),
+                            };
                             orphan.mtx.entries[i] = Some(entry);
                             if orphan.mtx.is_verifiable() {
                                 orphan_id = Some(orphan.id());

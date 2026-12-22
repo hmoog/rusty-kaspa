@@ -201,6 +201,20 @@ impl TransactionOutput {
     pub fn with_covenant(value: u64, script_public_key: ScriptPublicKey, covenant: Option<CovenantBinding>) -> Self {
         Self { value, script_public_key, covenant }
     }
+
+    /// Returns the UTXO entry the output leaves once its transaction is accepted at `block_daa_score`.
+    ///
+    /// Whether its covenant id is a unique one depends on the inputs of the transaction and is given.
+    pub fn utxo_entry(&self, block_daa_score: u64, is_coinbase: bool, is_unique_covenant: bool) -> UtxoEntry {
+        UtxoEntry::new(
+            self.value,
+            self.script_public_key.clone(),
+            block_daa_score,
+            is_coinbase,
+            self.covenant.map(|binding| binding.covenant_id),
+        )
+        .with_unique_covenant(is_unique_covenant)
+    }
 }
 
 /// Binds a transaction output to the covenant and input authorizing its creation.
@@ -601,21 +615,27 @@ pub trait VerifiableTransaction {
     where
         Self: Sized,
     {
-        let unique_covenant_ids: Vec<Hash> = self.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()).collect();
+        let unique_covenant_ids: HashSet<Hash> = self.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()).collect();
         let (id, is_coinbase) = (self.id(), self.is_coinbase());
         self.outputs().iter().enumerate().map(move |(index, output)| {
             let is_unique_covenant =
                 output.covenant.is_some_and(|binding| binding.is_claim() || unique_covenant_ids.contains(&binding.covenant_id));
-            let entry = UtxoEntry::new(
-                output.value,
-                output.script_public_key.clone(),
-                block_daa_score,
-                is_coinbase,
-                output.covenant.map(|binding| binding.covenant_id),
-            )
-            .with_unique_covenant(is_unique_covenant);
-            (TransactionOutpoint::new(id, index as u32), entry)
+            (TransactionOutpoint::new(id, index as u32), output.utxo_entry(block_daa_score, is_coinbase, is_unique_covenant))
         })
+    }
+
+    /// Returns the UTXO entry the output at `index` leaves once the transaction is accepted at `block_daa_score`.
+    ///
+    /// The entry is the one [`Self::output_utxo_entries`] returns for the output.
+    fn output_utxo_entry(&self, index: usize, block_daa_score: u64) -> Option<UtxoEntry>
+    where
+        Self: Sized,
+    {
+        let output = self.outputs().get(index)?;
+        let is_unique_covenant = output.covenant.is_some_and(|binding| {
+            binding.is_claim() || self.populated_inputs().any(|(_, entry)| entry.unique_covenant_id() == Some(binding.covenant_id))
+        });
+        Some(output.utxo_entry(block_daa_score, self.is_coinbase(), is_unique_covenant))
     }
 
     fn payload_digest(&self) -> Hash {
@@ -1292,6 +1312,48 @@ version = 1
             let err = tx.populate_genesis_covenants(&groups).unwrap_err();
             assert_eq!(err, expected_err);
         }
+    }
+
+    /// The entry of an output is marked if the output claims its covenant id or continues a unique one.
+    #[test]
+    fn test_output_utxo_entries_mark_unique_covenants() {
+        use crate::constants::TX_VERSION_UNIQUE_COVENANTS;
+
+        let [carried, parent, key] = [1, 2, 3].map(Hash::from_u64_word);
+        let claimed = hashing::covenant_id::unique_covenant_id(parent, key);
+        let spk = ScriptPublicKey::default();
+        let tx = Transaction::new(
+            TX_VERSION_UNIQUE_COVENANTS,
+            vec![
+                TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 0), vec![], 0, 0),
+                TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 1), vec![], 0, 0),
+            ],
+            vec![
+                TransactionOutput::with_covenant(1, spk.clone(), Some(CovenantBinding::new(0, carried))),
+                TransactionOutput::with_covenant(2, spk.clone(), Some(CovenantBinding::claim(1, parent, key))),
+                TransactionOutput::with_covenant(3, spk.clone(), Some(CovenantBinding::new(1, parent))),
+                TransactionOutput::new(4, spk.clone()),
+            ],
+            0,
+            SUBNETWORK_ID_NATIVE,
+            0,
+            vec![],
+        );
+        let entries = vec![
+            UtxoEntry::new(10, spk.clone(), 5, false, Some(carried)).with_unique_covenant(true),
+            UtxoEntry::new(10, spk.clone(), 5, false, Some(parent)),
+        ];
+        let tx = PopulatedTransaction::new(&tx, entries);
+
+        let marks: Vec<_> =
+            tx.output_utxo_entries(7).map(|(outpoint, entry)| (outpoint.index, entry.covenant_id, entry.is_unique_covenant)).collect();
+        assert_eq!(marks, vec![(0, Some(carried), true), (1, Some(claimed), true), (2, Some(parent), false), (3, None, false)]);
+
+        // A single output leaves the same entry
+        for (outpoint, entry) in tx.output_utxo_entries(7) {
+            assert_eq!(tx.output_utxo_entry(outpoint.index as usize, 7), Some(entry));
+        }
+        assert_eq!(tx.output_utxo_entry(4, 7), None);
     }
 
     #[test]
