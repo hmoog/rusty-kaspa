@@ -1,6 +1,7 @@
 use super::utxo_view::UtxoView;
 use crate::HashMap;
 use crate::tx::*;
+use kaspa_hashes::Hash;
 
 pub type UtxoCollection = HashMap<TransactionOutpoint, UtxoEntry>;
 
@@ -28,6 +29,11 @@ pub trait UtxoCollectionExtensions {
 impl UtxoView for UtxoCollection {
     fn get(&self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
         self.get(outpoint).cloned()
+    }
+
+    /// The collection is keyed by outpoint only, so this visits its entries.
+    fn unique_covenant_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+        self.iter().find(|(_, entry)| entry.unique_covenant_id() == Some(*covenant_id)).map(|(outpoint, _)| *outpoint)
     }
 }
 

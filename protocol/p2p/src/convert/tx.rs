@@ -132,7 +132,8 @@ impl TryFrom<protowire::UtxoEntry> for UtxoEntry {
             value.block_daa_score,
             value.is_coinbase,
             value.covenant_id.map(|x| x.try_into()).transpose()?,
-        ))
+        )
+        .with_unique_covenant(value.is_unique_covenant))
     }
 }
 

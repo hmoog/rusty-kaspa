@@ -4,8 +4,9 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use kaspa_hashes::Hash;
 #[cfg(feature = "mem_size")]
 use kaspa_utils::mem_size::MemSizeEstimator;
-use serde::de::{Error as DeError, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::de::{Error as DeError, SeqAccess, Unexpected, Visitor};
+use serde::ser::{SerializeStruct, SerializeTuple};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(feature = "wasm32-sdk")]
 use wasm_bindgen::prelude::*;
 
@@ -16,9 +17,8 @@ use crate::tx::ScriptPublicKey;
 /// score of the block that accepts the tx, its public key script, and how
 /// much it pays.
 /// @category Consensus
-#[derive(Debug, Default, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(inspectable, js_name = TransactionUtxoEntry))]
-#[serde(rename_all = "camelCase")]
 pub struct UtxoEntry {
     pub amount: u64,
     #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = scriptPublicKey, getter_with_clone))]
@@ -28,8 +28,10 @@ pub struct UtxoEntry {
     #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = isCoinbase))]
     pub is_coinbase: bool,
     #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = covenantId))]
-    #[serde(default)]
     pub covenant_id: Option<Hash>,
+    /// Whether `covenant_id` is a unique covenant id, which at most one unspent output carries at a time.
+    #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = isUniqueCovenant))]
+    pub is_unique_covenant: bool,
 }
 
 impl UtxoEntry {
@@ -40,17 +42,18 @@ impl UtxoEntry {
         is_coinbase: bool,
         covenant_id: Option<Hash>,
     ) -> Self {
-        Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id }
+        Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_unique_covenant: false }
     }
 
-    /// Returns the entry the UTXO set holds under [`TransactionOutpoint::unique_covenant`]
-    /// for as long as an unspent output carries the unique covenant id.
-    ///
-    /// The entry is no output: it holds no amount, and the id alone determines it.
-    ///
-    /// [`TransactionOutpoint::unique_covenant`]: crate::tx::TransactionOutpoint::unique_covenant
-    pub fn unique_covenant(covenant_id: Hash) -> Self {
-        Self::new(0, ScriptPublicKey::default(), 0, false, Some(covenant_id))
+    /// Returns the entry with its covenant id marked as unique or as ordinary.
+    pub fn with_unique_covenant(mut self, is_unique_covenant: bool) -> Self {
+        self.is_unique_covenant = is_unique_covenant;
+        self
+    }
+
+    /// Returns the covenant id if it is a unique one.
+    pub fn unique_covenant_id(&self) -> Option<Hash> {
+        self.covenant_id.filter(|_| self.is_unique_covenant)
     }
 }
 
@@ -72,6 +75,94 @@ struct UtxoEntryHumanReadable {
     is_coinbase: bool,
     #[serde(default)]
     covenant_id: Option<Hash>,
+    #[serde(default)]
+    is_unique_covenant: bool,
+}
+
+/// Borrowing counterpart of [`UtxoEntryHumanReadable`] for serialization. An entry whose covenant id is
+/// not unique has no `isUniqueCovenant` field.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UtxoEntryHumanReadableRef<'a> {
+    amount: u64,
+    script_public_key: &'a ScriptPublicKey,
+    block_daa_score: u64,
+    is_coinbase: bool,
+    covenant_id: &'a Option<Hash>,
+    #[serde(skip_serializing_if = "core::ops::Not::not")]
+    is_unique_covenant: bool,
+}
+
+/// Binary form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
+/// for a unique one. The first two are the bytes of an `Option<Hash>`.
+struct CovenantIdTag {
+    covenant_id: Option<Hash>,
+    is_unique: bool,
+}
+
+impl Serialize for CovenantIdTag {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.covenant_id {
+            Some(covenant_id) if self.is_unique => {
+                let mut tuple = serializer.serialize_tuple(2)?;
+                tuple.serialize_element(&2u8)?;
+                tuple.serialize_element(&covenant_id)?;
+                tuple.end()
+            }
+            covenant_id => covenant_id.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CovenantIdTag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CovenantIdTagVisitor;
+
+        impl<'de> Visitor<'de> for CovenantIdTagVisitor {
+            type Value = CovenantIdTag;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a covenant id tag")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<CovenantIdTag, A::Error> {
+                let tag: u8 = seq.next_element()?.ok_or_else(|| DeError::invalid_length(0, &self))?;
+                let covenant_id = match tag {
+                    0 => None,
+                    1 | 2 => Some(seq.next_element()?.ok_or_else(|| DeError::invalid_length(1, &self))?),
+                    _ => return Err(DeError::invalid_value(Unexpected::Unsigned(tag as u64), &self)),
+                };
+                Ok(CovenantIdTag { covenant_id, is_unique: tag == 2 })
+            }
+        }
+
+        deserializer.deserialize_tuple(2, CovenantIdTagVisitor)
+    }
+}
+
+impl Serialize for UtxoEntry {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            UtxoEntryHumanReadableRef {
+                amount: self.amount,
+                script_public_key: &self.script_public_key,
+                block_daa_score: self.block_daa_score,
+                is_coinbase: self.is_coinbase,
+                covenant_id: &self.covenant_id,
+                is_unique_covenant: self.is_unique_covenant,
+            }
+            .serialize(serializer)
+        } else {
+            let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_unique: self.is_unique_covenant };
+            let mut state = serializer.serialize_struct("UtxoEntry", 5)?;
+            state.serialize_field("amount", &self.amount)?;
+            state.serialize_field("scriptPublicKey", &self.script_public_key)?;
+            state.serialize_field("blockDaaScore", &self.block_daa_score)?;
+            state.serialize_field("isCoinbase", &self.is_coinbase)?;
+            state.serialize_field("covenantId", &covenant_id)?;
+            state.end()
+        }
+    }
 }
 
 impl From<UtxoEntryHumanReadable> for UtxoEntry {
@@ -82,6 +173,7 @@ impl From<UtxoEntryHumanReadable> for UtxoEntry {
             block_daa_score: e.block_daa_score,
             is_coinbase: e.is_coinbase,
             covenant_id: e.covenant_id,
+            is_unique_covenant: e.is_unique_covenant,
         }
     }
 }
@@ -102,14 +194,14 @@ impl<'de> Deserialize<'de> for UtxoEntry {
                 let script_public_key: ScriptPublicKey = seq.next_element()?.ok_or_else(|| DeError::invalid_length(1, &self))?;
                 let block_daa_score: u64 = seq.next_element()?.ok_or_else(|| DeError::invalid_length(2, &self))?;
                 let is_coinbase: bool = seq.next_element()?.ok_or_else(|| DeError::invalid_length(3, &self))?;
-                // Pre-Toccata entries have no trailing Option tag; the
+                // Pre-Toccata entries have no trailing tag; the
                 // bincode reader hits EOF here and we treat that as None.
-                let covenant_id: Option<Hash> = match seq.next_element::<Option<Hash>>() {
+                let CovenantIdTag { covenant_id, is_unique: is_unique_covenant } = match seq.next_element::<CovenantIdTag>() {
                     Ok(Some(value)) => value,
-                    Ok(None) | Err(_) => None,
+                    Ok(None) | Err(_) => CovenantIdTag { covenant_id: None, is_unique: false },
                 };
 
-                Ok(UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id })
+                Ok(UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_unique_covenant })
             }
         }
 
@@ -233,5 +325,40 @@ mod tests {
         let json = serde_json::to_string(&utxo).unwrap();
         let decoded: UtxoEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(utxo, decoded);
+    }
+
+    /// A unique covenant id is told from an ordinary one by the tag byte alone (`0x02` in place of `0x01`),
+    /// so entries without one keep the bytes above.
+    #[test]
+    fn unique_covenant_is_encoded_in_the_tag() {
+        let ordinary = shared_expected(Some(Hash::from_bytes([0x5a; 32])));
+        let unique = ordinary.clone().with_unique_covenant(true);
+        assert_eq!(unique.unique_covenant_id(), Some(Hash::from_bytes([0x5a; 32])));
+        assert_eq!(ordinary.unique_covenant_id(), None);
+
+        let mut expected = bytes_from_hex(POST_TOCCATA_SOME_HEX);
+        let tag = expected.len() - 33;
+        assert_eq!(expected[tag], 1);
+        expected[tag] = 2;
+
+        let bytes = bincode::serialize(&unique).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(bincode::deserialize::<UtxoEntry>(&bytes).unwrap(), unique);
+
+        // The tag is read in place, so entries of both kinds decode one after another
+        let entries = vec![unique.clone(), shared_expected(None), ordinary, unique];
+        let bytes = bincode::serialize(&entries).unwrap();
+        assert_eq!(bincode::deserialize::<Vec<UtxoEntry>>(&bytes).unwrap(), entries);
+    }
+
+    #[test]
+    fn json_roundtrip_with_unique_covenant() {
+        let ordinary = UtxoEntry::new(123_456, spk(0, &[0xab, 0xcd]), 99, false, Some(Hash::from_bytes([0x5a; 32])));
+        let unique = ordinary.clone().with_unique_covenant(true);
+
+        let json = serde_json::to_value(&unique).unwrap();
+        assert_eq!(json["isUniqueCovenant"], true);
+        assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), unique);
+        assert!(serde_json::to_value(&ordinary).unwrap().get("isUniqueCovenant").is_none());
     }
 }

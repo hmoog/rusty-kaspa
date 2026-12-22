@@ -295,6 +295,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             })
             .collect_vec();
 
@@ -395,6 +396,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             };
 
             let signed_tx = sign(MutableTransaction::with_entries(tx, vec![utxo_entry]), schnorr_key);
@@ -464,6 +466,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
+            is_unique_covenant: false,
         };
 
         let signed_tx = sign(MutableTransaction::with_entries(tx, vec![utxo_entry]), schnorr_key);
@@ -545,6 +548,7 @@ mod tests {
                 block_daa_score: 32022768,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -621,6 +625,7 @@ mod tests {
                 block_daa_score: 32022768,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -706,6 +711,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -787,6 +793,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -870,6 +877,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -953,6 +961,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -1023,6 +1032,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             }],
         );
 
@@ -1100,6 +1110,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             },
             UtxoEntry {
                 amount: 200,
@@ -1107,6 +1118,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             },
             UtxoEntry {
                 amount: 300,
@@ -1114,6 +1126,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             },
         ];
         let schnorr_key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &secret_key.secret_bytes()).unwrap();

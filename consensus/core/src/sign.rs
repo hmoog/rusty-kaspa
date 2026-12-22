@@ -254,6 +254,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             },
             UtxoEntry {
                 amount: 200,
@@ -261,6 +262,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             },
             UtxoEntry {
                 amount: 300,
@@ -268,6 +270,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             },
         ];
         let signed_tx = sign_with_multiple(
@@ -311,6 +314,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
+            is_unique_covenant: false,
         };
 
         let signed_v0 = sign(

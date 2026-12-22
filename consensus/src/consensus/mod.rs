@@ -1081,6 +1081,10 @@ impl ConsensusApi for Consensus {
         iter.map(|item| item.unwrap()).collect()
     }
 
+    fn get_virtual_unique_covenant_outpoint(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
+        self.virtual_stores.read().utxo_set.get_unique_covenant_outpoint(covenant_id).optional().unwrap()
+    }
+
     fn get_tips(&self) -> Vec<Hash> {
         self.body_tips_store.read().get().unwrap().read().iter().copied().collect_vec()
     }

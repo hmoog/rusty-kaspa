@@ -55,6 +55,9 @@ pub struct TransactionOutpoint {
     pub index: TransactionIndexType,
 }
 
+#[cfg(feature = "mem_size")]
+impl MemSizeEstimator for TransactionOutpoint {}
+
 impl TransactionOutpoint {
     pub const EMPTY: Self = Self { transaction_id: ZERO_HASH, index: 0 };
     pub const MAX: Self = Self { transaction_id: kaspa_hashes::MAX_HASH, index: u32::MAX };
@@ -62,18 +65,14 @@ impl TransactionOutpoint {
         Self { transaction_id, index }
     }
 
-    /// Returns the UTXO-set key under which a claimed unique covenant id is recorded.
-    pub fn unique_covenant(covenant_id: Hash) -> Self {
-        Self { transaction_id: covenant_id, index: Self::UNIQUE_COVENANT_INDEX }
+    /// Returns the key that stands for a claim of the unique covenant id wherever conflicting transactions
+    /// are told apart by the outpoints they share. It names no transaction output.
+    pub fn unique_covenant_claim(covenant_id: Hash) -> Self {
+        Self { transaction_id: covenant_id, index: Self::UNIQUE_COVENANT_CLAIM_INDEX }
     }
 
-    /// Returns whether the outpoint keys a unique covenant id instead of a transaction output.
-    pub fn is_unique_covenant(&self) -> bool {
-        self.index == Self::UNIQUE_COVENANT_INDEX
-    }
-
-    /// Output index no transaction output has; it keys the unique covenant ids in the UTXO set.
-    pub const UNIQUE_COVENANT_INDEX: TransactionIndexType = TransactionIndexType::MAX;
+    /// Output index no transaction output has.
+    pub const UNIQUE_COVENANT_CLAIM_INDEX: TransactionIndexType = TransactionIndexType::MAX;
 }
 
 impl Display for TransactionOutpoint {
@@ -479,15 +478,15 @@ impl Transaction {
         self.outputs.iter().filter_map(|output| output.covenant.filter(CovenantBinding::is_claim).map(|binding| binding.covenant_id))
     }
 
-    /// Returns the UTXO-set keys the transaction takes for itself: the outpoints it spends and the keys of the
-    /// unique covenant ids it claims.
+    /// Returns the keys by which the transaction excludes others: the outpoints it spends and one key for each
+    /// unique covenant id it claims.
     ///
     /// Of two transactions that share such a key, at most one is accepted.
     pub fn exclusive_outpoints(&self) -> impl Iterator<Item = TransactionOutpoint> + '_ {
         self.inputs
             .iter()
             .map(|input| input.previous_outpoint)
-            .chain(self.claimed_covenant_ids().map(TransactionOutpoint::unique_covenant))
+            .chain(self.claimed_covenant_ids().map(TransactionOutpoint::unique_covenant_claim))
     }
 
     /// Determines whether or not a transaction is a coinbase transaction. A coinbase
@@ -594,11 +593,29 @@ pub trait VerifiableTransaction {
 
     fn utxo(&self, index: usize) -> Option<&UtxoEntry>;
 
-    /// Unique covenant ids that end with this transaction: an input carries them and no output does.
+    /// Returns the UTXO entries the outputs leave once the transaction is accepted at `block_daa_score`.
     ///
-    /// Telling them from ordinary covenant ids takes the UTXO set, so only a validated transaction names any.
-    fn released_covenant_ids(&self) -> &[Hash] {
-        &[]
+    /// The covenant id of an output is a unique one if the output claims it, or if it continues one that an
+    /// input carries.
+    fn output_utxo_entries(&self, block_daa_score: u64) -> impl Iterator<Item = (TransactionOutpoint, UtxoEntry)>
+    where
+        Self: Sized,
+    {
+        let unique_covenant_ids: Vec<Hash> = self.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()).collect();
+        let (id, is_coinbase) = (self.id(), self.is_coinbase());
+        self.outputs().iter().enumerate().map(move |(index, output)| {
+            let is_unique_covenant =
+                output.covenant.is_some_and(|binding| binding.is_claim() || unique_covenant_ids.contains(&binding.covenant_id));
+            let entry = UtxoEntry::new(
+                output.value,
+                output.script_public_key.clone(),
+                block_daa_score,
+                is_coinbase,
+                output.covenant.map(|binding| binding.covenant_id),
+            )
+            .with_unique_covenant(is_unique_covenant);
+            (TransactionOutpoint::new(id, index as u32), entry)
+        })
     }
 
     fn payload_digest(&self) -> Hash {
@@ -674,24 +691,16 @@ pub struct ValidatedTransaction<'a> {
     pub tx: &'a Transaction,
     pub entries: Vec<UtxoEntry>,
     pub calculated_fee: u64,
-    /// Unique covenant ids that end with this transaction.
-    pub released_covenant_ids: Vec<Hash>,
 }
 
 impl<'a> ValidatedTransaction<'a> {
     pub fn new(populated_tx: PopulatedTransaction<'a>, calculated_fee: u64) -> Self {
-        Self { tx: populated_tx.tx, entries: populated_tx.entries, calculated_fee, released_covenant_ids: Vec::new() }
+        Self { tx: populated_tx.tx, entries: populated_tx.entries, calculated_fee }
     }
 
     pub fn new_coinbase(tx: &'a Transaction) -> Self {
         assert!(tx.is_coinbase());
-        Self { tx, entries: Vec::new(), calculated_fee: 0, released_covenant_ids: Vec::new() }
-    }
-
-    /// Sets the unique covenant ids that end with this transaction.
-    pub fn with_released_covenant_ids(mut self, released_covenant_ids: Vec<Hash>) -> Self {
-        self.released_covenant_ids = released_covenant_ids;
-        self
+        Self { tx, entries: Vec::new(), calculated_fee: 0 }
     }
 }
 
@@ -706,10 +715,6 @@ impl VerifiableTransaction for ValidatedTransaction<'_> {
 
     fn utxo(&self, index: usize) -> Option<&UtxoEntry> {
         self.entries.get(index)
-    }
-
-    fn released_covenant_ids(&self) -> &[Hash] {
-        &self.released_covenant_ids
     }
 }
 

@@ -240,6 +240,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: cov_id.map(|id| id.into()),
+                is_unique_covenant: false,
             })
             .collect();
 
@@ -429,6 +430,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
+            is_unique_covenant: false,
         };
 
         let output = TransactionOutput {
@@ -459,6 +461,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: Some(42u64.into()),
+            is_unique_covenant: false,
         };
 
         // Outputs with no covenant bindings
@@ -495,6 +498,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id,
+                is_unique_covenant: false,
             })
             .collect();
         let outputs = bindings

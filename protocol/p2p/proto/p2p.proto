@@ -184,6 +184,7 @@ message UtxoEntry {
   uint64 blockDaaScore = 3;
   bool isCoinbase = 4;
   Hash covenantId = 5;
+  bool isUniqueCovenant = 6;
 }
 
 message RequestNextPruningPointUtxoSetChunkMessage {

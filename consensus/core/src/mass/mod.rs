@@ -865,6 +865,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_unique_covenant: false,
             })
             .collect();
         MutableTransaction::with_entries(tx, entries)

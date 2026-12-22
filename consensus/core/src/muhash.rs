@@ -14,30 +14,13 @@ pub trait MuHashExtensions {
 
 impl MuHashExtensions for MuHash {
     fn add_transaction(&mut self, tx: &impl VerifiableTransaction, block_daa_score: u64) {
-        let tx_id = tx.id();
         for (input, entry) in tx.populated_inputs() {
             let mut writer = self.remove_element_builder();
             write_utxo(&mut writer, entry, &input.previous_outpoint);
             writer.finalize();
         }
-        for &covenant_id in tx.released_covenant_ids() {
-            let mut writer = self.remove_element_builder();
-            write_utxo(&mut writer, &UtxoEntry::unique_covenant(covenant_id), &TransactionOutpoint::unique_covenant(covenant_id));
-            writer.finalize();
-        }
-        for (i, output) in tx.outputs().iter().enumerate() {
-            let outpoint = TransactionOutpoint::new(tx_id, i as u32);
-            let entry = UtxoEntry::new(
-                output.value,
-                output.script_public_key.clone(),
-                block_daa_score,
-                tx.is_coinbase(),
-                output.covenant.map(|info| info.covenant_id),
-            );
+        for (outpoint, entry) in tx.output_utxo_entries(block_daa_score) {
             self.add_utxo(&outpoint, &entry);
-        }
-        for covenant_id in tx.tx().claimed_covenant_ids() {
-            self.add_utxo(&TransactionOutpoint::unique_covenant(covenant_id), &UtxoEntry::unique_covenant(covenant_id));
         }
     }
 
@@ -73,5 +56,9 @@ fn write_utxo(writer: &mut impl HasherBase, entry: &UtxoEntry, outpoint: &Transa
         .write_var_bytes(entry.script_public_key.script());
     if let Some(covenant_id) = entry.covenant_id {
         writer.update(covenant_id);
+        // A unique covenant id is followed by one more byte, so the other entries hash as they did
+        if entry.is_unique_covenant {
+            writer.write_bool(true);
+        }
     }
 }
