@@ -109,7 +109,7 @@ impl Serialize for CovenantIdTag {
                 tuple.serialize_element(&covenant_id)?;
                 tuple.end()
             }
-            covenant_id => covenant_id.serialize(serializer),
+            covenant_id => Serialize::serialize(&covenant_id, serializer),
         }
     }
 }
