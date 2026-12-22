@@ -118,7 +118,8 @@ impl CovenantsContext {
     /// validating covenant bindings and handling the continuation, genesis and
     /// claim cases. Genesis and claim outputs are validated but do not populate
     /// the per-input and shared contexts. Claims are listed under the input that
-    /// authorizes them.
+    /// authorizes them. A unique covenant id an input carries passes to at most
+    /// one output.
     ///
     /// Whether a claimed unique covenant id is free depends on the UTXO set and
     /// is not checked here.
@@ -189,6 +190,16 @@ impl CovenantsContext {
                     // These relations are validated via covenant-id reconstruction, but are not added to the script-engine contexts.
 
                     genesis_ctxs.entry((auth_input_idx, covenant_id)).or_default().push(i);
+                }
+            }
+        }
+
+        // A unique covenant id passes to at most one of the outputs that continue it
+        for (_, entry) in tx.populated_inputs() {
+            if let Some(covenant_id) = entry.unique_covenant_id() {
+                let successors = ctx.num_covenant_outputs(covenant_id);
+                if successors > 1 {
+                    return Err(CovenantsError::UniqueCovenantIdDuplicated(covenant_id, successors));
                 }
             }
         }
@@ -582,6 +593,21 @@ mod tests {
         let (tx, utxos) = create_claim_tx(vec![Some(parent)], vec![binding]);
         let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos));
         assert_eq!(result, Err(CovenantsError::WrongUniqueCovenantId(0, parent)));
+    }
+
+    #[test]
+    fn test_unique_covenant_passes_to_at_most_one_output() {
+        let covenant_id: Hash = 7u64.into();
+        let unique = |utxos: Vec<UtxoEntry>| utxos.into_iter().map(|entry| entry.with_unique_covenant(true)).collect::<Vec<_>>();
+
+        let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], vec![CovenantBinding::new(0, covenant_id)]);
+        assert!(CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, unique(utxos))).is_ok());
+
+        // An ordinary covenant id passes to both outputs
+        let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], vec![CovenantBinding::new(0, covenant_id); 2]);
+        assert!(CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos.clone())).is_ok());
+        let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, unique(utxos)));
+        assert_eq!(result, Err(CovenantsError::UniqueCovenantIdDuplicated(covenant_id, 2)));
     }
 
     #[test]

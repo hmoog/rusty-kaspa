@@ -166,4 +166,6 @@ pub enum CovenantsError {
     WrongUniqueCovenantId(usize, Hash),
     #[error("output #{0} claims the unique covenant id {1}, which an earlier output already claims")]
     DuplicateUniqueCovenantClaim(usize, Hash),
+    #[error("{1} outputs continue the unique covenant id {0}, which at most one output may carry")]
+    UniqueCovenantIdDuplicated(Hash, usize),
 }

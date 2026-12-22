@@ -119,9 +119,6 @@ pub enum TxRuleError {
 
     #[error("an unspent output already carries the claimed unique covenant id {0}")]
     UniqueCovenantIdAlreadyClaimed(Hash),
-
-    #[error("{1} outputs carry the unique covenant id {0}, which at most one output may carry")]
-    UniqueCovenantIdDuplicated(Hash, usize),
 }
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]

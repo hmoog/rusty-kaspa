@@ -91,7 +91,7 @@ use kaspa_txscript::{
     pay_to_script_hash_signature_script,
     zk_precompiles::{tags::ZkTag, tests::helpers::load_stark_fields},
 };
-use kaspa_txscript_errors::TxScriptError;
+use kaspa_txscript_errors::{CovenantsError, TxScriptError};
 use kaspa_utxoindex::UtxoIndex;
 use kaspa_utxoindex::api::{UtxoIndexApi, UtxoIndexProxy};
 use serde::{Deserialize, Serialize};
@@ -3141,7 +3141,7 @@ async fn unique_covenant_id_test() {
                 bound(unique_amount / 2 - fee, CovenantBinding::new(0, unique_id)),
             ],
         );
-        assert_eq!(result, Err(TxRuleError::UniqueCovenantIdDuplicated(unique_id, 2)));
+        assert_eq!(result, Err(TxRuleError::CovenantsError(CovenantsError::UniqueCovenantIdDuplicated(unique_id, 2))));
     }
 
     // A version 1 transaction passes the id to one output, which the index follows, and the id stays claimed

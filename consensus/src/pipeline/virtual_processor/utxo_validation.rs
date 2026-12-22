@@ -371,17 +371,15 @@ impl VirtualStateProcessor {
 
         let seq_commit_accessor =
             SeqCommitAccessor::new(selected_parent, &self.reachability_service, &self.headers_store, self.finality_depth);
-        let res = self
-            .transaction_validator
-            .validate_populated_transaction_and_get_fee(
-                &populated_tx,
-                pov_daa_score,
-                block_daa_score,
-                flags,
-                None,
-                Some(&seq_commit_accessor),
-            )
-            .and_then(|calculated_fee| Self::check_unique_covenants(&populated_tx, utxo_view).map(|()| calculated_fee));
+        let res = self.transaction_validator.validate_populated_transaction_and_get_fee(
+            &populated_tx,
+            pov_daa_score,
+            block_daa_score,
+            flags,
+            None,
+            Some(&seq_commit_accessor),
+        );
+        let res = res.and_then(|calculated_fee| Self::check_covenant_claims(&populated_tx, utxo_view).and(Ok(calculated_fee)));
         match res {
             Ok(calculated_fee) => Ok(ValidatedTransaction::new(populated_tx, calculated_fee)),
             Err(tx_rule_error) => {
@@ -455,40 +453,17 @@ impl VirtualStateProcessor {
             mass_and_feerate_threshold,
             Some(&seq_commit_accessor),
         )?;
-        Self::check_unique_covenants(&mutable_tx.as_verifiable(), utxo_view)?;
+        Self::check_covenant_claims(&mutable_tx.as_verifiable(), utxo_view)?;
         mutable_tx.calculated_fee = Some(calculated_fee);
         Ok(())
     }
 
-    /// Checks the unique covenant ids of a transaction against the UTXO set.
-    ///
-    /// A claimed id must be carried by no unspent output, and an id an input carries passes to at most one output.
-    fn check_unique_covenants(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
-        for covenant_id in tx.tx().claimed_covenant_ids() {
-            if utxo_view.unique_covenant_outpoint(&covenant_id).is_some() {
-                return Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(covenant_id));
-            }
+    /// Checks that no unspent output carries a unique covenant id the transaction claims.
+    fn check_covenant_claims(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
+        match tx.tx().claimed_covenant_ids().find(|covenant_id| utxo_view.unique_covenant_outpoint(covenant_id).is_some()) {
+            Some(covenant_id) => Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(covenant_id)),
+            None => Ok(()),
         }
-
-        // The successors of all unique covenant ids the inputs carry are counted in one pass over the outputs
-        let mut successors: std::collections::HashMap<Hash, usize> =
-            tx.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()).map(|covenant_id| (covenant_id, 0)).collect();
-        if successors.is_empty() {
-            return Ok(());
-        }
-        for binding in tx.outputs().iter().filter_map(|output| output.covenant) {
-            if let Some(count) = successors.get_mut(&binding.covenant_id) {
-                *count += 1;
-            }
-        }
-        for covenant_id in tx.populated_inputs().filter_map(|(_, entry)| entry.unique_covenant_id()) {
-            let count = successors[&covenant_id];
-            if count > 1 {
-                return Err(TxRuleError::UniqueCovenantIdDuplicated(covenant_id, count));
-            }
-        }
-
-        Ok(())
     }
 
     // =========================================================================
