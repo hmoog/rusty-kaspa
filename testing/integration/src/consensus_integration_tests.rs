@@ -3442,22 +3442,12 @@ async fn unique_covenant_id_parent_script_test() {
     consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
     let wait_handles = consensus.init();
 
-    // Builds a transaction that spends the parent output into one claim per given key and validates it against the
-    // virtual UTXO set, which also populates its storage mass
-    let claim = |address_keys: &[Hash]| {
-        let (outpoint, entry) = &initial_utxo_collection[0];
-        let outputs = address_keys
-            .iter()
-            .map(|address_key| {
-                TransactionOutput::with_covenant(
-                    (entry.amount - 5000) / address_keys.len() as u64,
-                    ScriptPublicKey::from_vec(0, vec![OpTrue]),
-                    Some(CovenantBinding::claim(0, parent_covenant_id, *address_key)),
-                )
-            })
-            .collect();
+    // Builds a transaction that spends the parent output and validates it against the virtual UTXO set, which also
+    // populates its storage mass
+    let (outpoint, entry) = &initial_utxo_collection[0];
+    let spend = |version: u16, outputs: Vec<TransactionOutput>| {
         let tx = Transaction::new(
-            TX_VERSION_UNIQUE_COVENANTS,
+            version,
             vec![TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 40)],
             outputs,
             0,
@@ -3469,6 +3459,25 @@ async fn unique_covenant_id_parent_script_test() {
         let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
         (tx.tx.unwrap_or_clone(), result)
     };
+    // Spends the parent output into one claim per given key
+    let claim = |address_keys: &[Hash]| {
+        let outputs = address_keys
+            .iter()
+            .map(|address_key| {
+                TransactionOutput::with_covenant(
+                    (entry.amount - 5000) / address_keys.len() as u64,
+                    ScriptPublicKey::from_vec(0, vec![OpTrue]),
+                    Some(CovenantBinding::claim(0, parent_covenant_id, *address_key)),
+                )
+            })
+            .collect();
+        spend(TX_VERSION_UNIQUE_COVENANTS, outputs)
+    };
+
+    // The opcodes that read claims are invalid below version 2, so a version 1 transaction cannot spend the parent
+    let (_, result) =
+        spend(TX_VERSION_TOCCATA, vec![TransactionOutput::new(entry.amount - 5000, ScriptPublicKey::from_vec(0, vec![OpTrue]))]);
+    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(TxScriptError::InvalidOpcode(_)))), "result = {result:?}");
 
     // The parent refuses a claim under a key its script does not allow
     let (_, result) = claim(&[other_key]);
