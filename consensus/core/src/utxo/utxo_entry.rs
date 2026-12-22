@@ -29,7 +29,6 @@ pub struct UtxoEntry {
     pub is_coinbase: bool,
     #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = covenantId))]
     pub covenant_id: Option<Hash>,
-    /// Whether `covenant_id` is a unique covenant id, which at most one unspent output carries at a time.
     #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = isUniqueCovenant))]
     pub is_unique_covenant: bool,
 }

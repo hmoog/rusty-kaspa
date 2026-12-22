@@ -23,9 +23,6 @@ const TS_COVENANT_BINDING: &'static str = r#"
 export interface ICovenantBinding {
     authorizingInput: number;
     covenantId: HexString;
-    /**
-     * Key under which the output claims `covenantId` as a unique covenant id.
-     */
     addressKey?: HexString;
 }
 "#;
@@ -70,7 +67,6 @@ impl CovenantBinding {
         self.inner.lock().unwrap()
     }
 
-    /// Creates a binding that carries the given address key.
     pub fn with_address_key(authorizing_input: u16, covenant_id: Hash, address_key: Option<Hash>) -> Self {
         let inner = Arc::new(Mutex::new(CovenantBindingInner { authorizing_input, covenant_id, address_key }));
         Self { inner }
