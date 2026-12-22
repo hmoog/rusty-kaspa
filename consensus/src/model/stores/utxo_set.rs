@@ -130,11 +130,7 @@ impl DbUtxoSetStore {
     ///
     /// The ids of the removed outputs are deleted before the ids of the added ones are written, so an id
     /// that passes from one output to the next ends at the next.
-    fn write_unique_covenants_diff(
-        &mut self,
-        mut writer: impl DbWriter,
-        utxo_diff: &impl ImmutableUtxoDiff,
-    ) -> Result<(), StoreError> {
+    fn write_unique_covenants_diff(&self, mut writer: impl DbWriter, utxo_diff: &impl ImmutableUtxoDiff) -> Result<(), StoreError> {
         self.unique_covenants_access
             .delete_many(&mut writer, &mut utxo_diff.removed().values().filter_map(UtxoEntry::unique_covenant_id))?;
         self.unique_covenants_access
