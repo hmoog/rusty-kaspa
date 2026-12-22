@@ -210,24 +210,34 @@ impl TryFrom<&TransactionInput> for SerializableTransactionInput {
 pub struct SerializableCovenantBinding {
     authorizing_input: u16,
     covenant_id: Hash,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    address_key: Option<Hash>,
 }
 
 impl From<cctx::CovenantBinding> for SerializableCovenantBinding {
     fn from(covenant: cctx::CovenantBinding) -> Self {
-        Self { authorizing_input: covenant.authorizing_input, covenant_id: covenant.covenant_id }
+        Self { authorizing_input: covenant.authorizing_input, covenant_id: covenant.covenant_id, address_key: covenant.address_key }
     }
 }
 
 impl From<CovenantBinding> for SerializableCovenantBinding {
     fn from(covenant: CovenantBinding) -> Self {
-        Self { authorizing_input: covenant.get_authorizing_input(), covenant_id: covenant.get_covenant_id() }
+        Self {
+            authorizing_input: covenant.get_authorizing_input(),
+            covenant_id: covenant.get_covenant_id(),
+            address_key: covenant.get_address_key(),
+        }
     }
 }
 
 impl TryFrom<SerializableCovenantBinding> for cctx::CovenantBinding {
     type Error = Error;
     fn try_from(covenant: SerializableCovenantBinding) -> Result<Self> {
-        Ok(Self::new(covenant.authorizing_input, covenant.covenant_id))
+        Ok(Self {
+            authorizing_input: covenant.authorizing_input,
+            covenant_id: covenant.covenant_id,
+            address_key: covenant.address_key,
+        })
     }
 }
 
@@ -268,7 +278,10 @@ impl TryFrom<SerializableTransactionOutput> for cctx::TransactionOutput {
 impl TryFrom<&SerializableTransactionOutput> for TransactionOutput {
     type Error = Error;
     fn try_from(output: &SerializableTransactionOutput) -> Result<Self> {
-        let covenant = output.covenant.as_ref().map(|covenant| CovenantBinding::new(covenant.authorizing_input, covenant.covenant_id));
+        let covenant = output
+            .covenant
+            .as_ref()
+            .map(|covenant| CovenantBinding::with_address_key(covenant.authorizing_input, covenant.covenant_id, covenant.address_key));
 
         Ok(TransactionOutput::new(output.value, output.script_public_key.clone(), covenant))
     }
