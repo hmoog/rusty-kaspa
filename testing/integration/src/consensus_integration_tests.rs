@@ -1555,7 +1555,7 @@ async fn seqcommit_sp_context_threshold_edge_test() {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         },
     );
     let initial_utxo_collection = [initial_utxo.clone()];
@@ -1730,7 +1730,7 @@ async fn kip10_test() {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         },
     )];
 
@@ -2037,7 +2037,7 @@ async fn payload_for_native_tx_test() {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         },
     )];
 
@@ -2118,7 +2118,7 @@ fn build_p2pk_block(
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
             )
         })
@@ -2245,7 +2245,7 @@ fn init_stark_fixture() -> (TestConsensus, Vec<std::thread::JoinHandle<()>>, Has
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
             )
         })
@@ -2415,7 +2415,7 @@ async fn runtime_sig_op_counting_test() {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         },
     )];
 
@@ -2523,7 +2523,7 @@ async fn sighash_type_commitment_test() {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
-                is_unique_covenant: false,
+                is_static_address: false,
             },
         ));
     }
@@ -2536,7 +2536,7 @@ async fn sighash_type_commitment_test() {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
-                is_unique_covenant: false,
+                is_static_address: false,
             },
         ));
     }
@@ -2980,15 +2980,15 @@ async fn peer_chosen_non_pruning_point_cannot_become_virtual_utxo_anchor() {
     consensus.shutdown(workers);
 }
 
-/// Tests unique covenant ids from claim to end:
+/// Tests static addresses from claim to end:
 /// 1. An output of a version 2 transaction claims the id its authorizing input's covenant grants under an address key
 /// 2. No second claim is accepted while an unspent output carries the id
 /// 3. The id passes to at most one output, whatever the version of the spending transaction
 /// 4. Spending the output without a successor ends the id, which can then be claimed again
 #[tokio::test]
-async fn unique_covenant_id_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
-    use kaspa_consensus_core::hashing::covenant_id::unique_covenant_id;
+async fn static_address_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
+    use kaspa_consensus_core::hashing::covenant_id::static_address;
     use kaspa_consensus_core::tx::CovenantBinding;
 
     init_allocator_with_default_settings();
@@ -2996,13 +2996,13 @@ async fn unique_covenant_id_test() {
     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
     let parent_covenant_id = Hash::from_bytes([0x50; 32]);
     let address_key = Hash::from_bytes([0x5a; 32]);
-    let unique_id = unique_covenant_id(parent_covenant_id, address_key);
+    let address = static_address(parent_covenant_id, address_key);
     let seeded_key = Hash::from_bytes([0x5b; 32]);
-    let seeded_unique_id = unique_covenant_id(parent_covenant_id, seeded_key);
-    let seeded_unique_outpoint = TransactionOutpoint::new(4.into(), 0);
+    let seeded_address = static_address(parent_covenant_id, seeded_key);
+    let seeded_address_outpoint = TransactionOutpoint::new(4.into(), 0);
 
-    // Three outputs of the parent covenant, each able to authorize a claim, and one output that carries a unique
-    // covenant id from the start
+    // Three outputs of the parent covenant, each able to authorize a claim, and one output that carries a static
+    // address from the start
     let mut initial_utxo_collection: Vec<_> = (1..=3u64)
         .map(|i| {
             (
@@ -3013,20 +3013,20 @@ async fn unique_covenant_id_test() {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: Some(parent_covenant_id),
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
             )
         })
         .collect();
     initial_utxo_collection.push((
-        seeded_unique_outpoint,
-        UtxoEntry::new(100 * SOMPI_PER_KASPA, op_true_spk.clone(), 0, false, Some(seeded_unique_id)).with_unique_covenant(true),
+        seeded_address_outpoint,
+        UtxoEntry::new(100 * SOMPI_PER_KASPA, op_true_spk.clone(), 0, false, Some(seeded_address)).with_static_address(true),
     ));
 
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
-            p.unique_covenants_activation = ForkActivation::always();
+            p.static_addresses_activation = ForkActivation::always();
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3065,23 +3065,23 @@ async fn unique_covenant_id_test() {
     };
     let claim = |parent_output: usize| {
         build(
-            TX_VERSION_UNIQUE_COVENANTS,
+            TX_VERSION_STATIC_ADDRESSES,
             initial_utxo_collection[parent_output].0,
             vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, address_key))],
         )
     };
 
     // The output that carries the id, as the index of the virtual UTXO set has it
-    let holder = || consensus.get_virtual_unique_covenant_outpoint(unique_id);
+    let holder = || consensus.get_virtual_static_address_outpoint(address);
 
     // The index knows the id of the imported output from its entry, so that id cannot be claimed
-    assert_eq!(consensus.get_virtual_unique_covenant_outpoint(seeded_unique_id), Some(seeded_unique_outpoint));
+    assert_eq!(consensus.get_virtual_static_address_outpoint(seeded_address), Some(seeded_address_outpoint));
     let (_, result) = build(
-        TX_VERSION_UNIQUE_COVENANTS,
+        TX_VERSION_STATIC_ADDRESSES,
         initial_utxo_collection[2].0,
         vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, seeded_key))],
     );
-    assert_eq!(result, Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(seeded_unique_id)));
+    assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(seeded_address)));
 
     // A version 1 transaction cannot claim
     let (_, result) = build(
@@ -3099,12 +3099,12 @@ async fn unique_covenant_id_test() {
     let status = consensus
         .add_utxo_valid_block_with_parents(100.into(), vec![config.genesis.hash], vec![first_claim_tx, second_claim_tx])
         .await;
-    assert!(matches!(status, Err(RuleError::DoubleClaimInSameBlock(id)) if id == unique_id), "status = {status:?}");
+    assert!(matches!(status, Err(RuleError::DoubleClaimInSameBlock(id)) if id == address), "status = {status:?}");
     assert_eq!(holder(), None);
 
-    // The first parent output continues its covenant and claims the unique id
+    // The first parent output continues its covenant and claims the static address
     let (claim_tx, result) = build(
-        TX_VERSION_UNIQUE_COVENANTS,
+        TX_VERSION_STATIC_ADDRESSES,
         initial_utxo_collection[0].0,
         vec![
             bound(amount / 2, CovenantBinding::new(0, parent_covenant_id)),
@@ -3117,43 +3117,43 @@ async fn unique_covenant_id_test() {
 
     // The index points at the claimed output, whose entry alone is marked: the other output continues the
     // parent covenant
-    let unique_outpoint = TransactionOutpoint::new(claim_tx.id(), 1);
-    assert_eq!(holder(), Some(unique_outpoint));
+    let address_outpoint = TransactionOutpoint::new(claim_tx.id(), 1);
+    assert_eq!(holder(), Some(address_outpoint));
     let virtual_utxos = consensus.get_virtual_utxos(None, usize::MAX, false);
-    let is_unique = |index: u32| {
+    let is_static_address = |index: u32| {
         let outpoint = TransactionOutpoint::new(claim_tx.id(), index);
-        virtual_utxos.iter().find(|(candidate, _)| *candidate == outpoint).unwrap().1.is_unique_covenant
+        virtual_utxos.iter().find(|(candidate, _)| *candidate == outpoint).unwrap().1.is_static_address
     };
-    assert!(is_unique(1));
-    assert!(!is_unique(0));
+    assert!(is_static_address(1));
+    assert!(!is_static_address(0));
 
     // Another parent output cannot claim the id while the claimed output is unspent
     let (_, result) = claim(1);
-    assert_eq!(result, Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(unique_id)));
+    assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
 
     // The claimed output cannot pass the id to two outputs, in a transaction of either version
-    let unique_amount = claim_tx.outputs[1].value;
-    for version in [TX_VERSION_TOCCATA, TX_VERSION_UNIQUE_COVENANTS] {
+    let address_amount = claim_tx.outputs[1].value;
+    for version in [TX_VERSION_TOCCATA, TX_VERSION_STATIC_ADDRESSES] {
         let (_, result) = build(
             version,
-            unique_outpoint,
+            address_outpoint,
             vec![
-                bound(unique_amount / 2, CovenantBinding::new(0, unique_id)),
-                bound(unique_amount / 2 - fee, CovenantBinding::new(0, unique_id)),
+                bound(address_amount / 2, CovenantBinding::new(0, address)),
+                bound(address_amount / 2 - fee, CovenantBinding::new(0, address)),
             ],
         );
-        assert_eq!(result, Err(TxRuleError::CovenantsError(CovenantsError::UniqueCovenantIdDuplicated(unique_id, 2))));
+        assert_eq!(result, Err(TxRuleError::CovenantsError(CovenantsError::StaticAddressDuplicated(address, 2))));
     }
 
     // A version 1 transaction passes the id to one output, which the index follows, and the id stays claimed
     let (continue_tx, result) =
-        build(TX_VERSION_TOCCATA, unique_outpoint, vec![bound(unique_amount - fee, CovenantBinding::new(0, unique_id))]);
+        build(TX_VERSION_TOCCATA, address_outpoint, vec![bound(address_amount - fee, CovenantBinding::new(0, address))]);
     result.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(2.into(), vec![1.into()], vec![continue_tx.clone()]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), Some(TransactionOutpoint::new(continue_tx.id(), 0)));
     let (_, result) = claim(1);
-    assert_eq!(result, Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(unique_id)));
+    assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
 
     // Spending that output without a successor ends the id
     let (release_tx, result) = build(
@@ -3176,7 +3176,7 @@ async fn unique_covenant_id_test() {
 
     // A block that holds a claim of a carried id is disqualified
     let (late_claim_tx, result) = claim(2);
-    assert_eq!(result, Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(unique_id)));
+    assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
     let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]);
     let mut block = consensus.build_utxo_valid_block_with_parents(5.into(), vec![4.into()], miner_data, vec![]);
     block.transactions.push(late_claim_tx);
@@ -3190,8 +3190,8 @@ async fn unique_covenant_id_test() {
 
 /// Tests that a transaction of version 2 is accepted from the activation DAA score on.
 #[tokio::test]
-async fn unique_covenant_id_activation_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
+async fn static_address_activation_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
     use kaspa_consensus_core::tx::CovenantBinding;
 
     init_allocator_with_default_settings();
@@ -3207,7 +3207,7 @@ async fn unique_covenant_id_activation_test() {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
-            p.unique_covenants_activation = ForkActivation::new(p.genesis.daa_score + BLOCKS_UNTIL_ACTIVATION);
+            p.static_addresses_activation = ForkActivation::new(p.genesis.daa_score + BLOCKS_UNTIL_ACTIVATION);
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3224,11 +3224,11 @@ async fn unique_covenant_id_activation_test() {
     consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
     let wait_handles = consensus.init();
 
-    // Builds a version 2 transaction that claims a unique covenant id and validates it against the virtual UTXO set
+    // Builds a version 2 transaction that claims a static address and validates it against the virtual UTXO set
     let claim = || {
         let binding = CovenantBinding::claim(0, parent_covenant_id, Hash::from_bytes([0x5a; 32]));
         let tx = Transaction::new(
-            TX_VERSION_UNIQUE_COVENANTS,
+            TX_VERSION_STATIC_ADDRESSES,
             vec![TransactionInput::new_with_compute_budget(parent_outpoint, vec![], 0, 0)],
             vec![TransactionOutput::with_covenant(amount - 5000, op_true_spk.clone(), Some(binding))],
             0,
@@ -3243,11 +3243,11 @@ async fn unique_covenant_id_activation_test() {
 
     // Before the activation the version is unknown, to the mempool and in a block
     let (claim_tx, result) = claim();
-    assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_UNIQUE_COVENANTS)));
+    assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)));
     let block = consensus.build_block_with_parents_and_transactions(100.into(), vec![config.genesis.hash], vec![claim_tx]);
     let status = consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await;
     assert!(
-        matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_UNIQUE_COVENANTS)))),
+        matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)))),
         "status = {status:?}"
     );
 
@@ -3268,12 +3268,12 @@ async fn unique_covenant_id_activation_test() {
     consensus.shutdown(wait_handles);
 }
 
-/// Tests that the index of unique covenant ids follows the virtual UTXO set through a reorg: a claim that leaves
+/// Tests that the index of static addresses follows the virtual UTXO set through a reorg: a claim that leaves
 /// the selected chain leaves the index, and returns to it when its chain is selected again.
 #[tokio::test]
-async fn unique_covenant_id_reorg_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
-    use kaspa_consensus_core::hashing::covenant_id::unique_covenant_id;
+async fn static_address_reorg_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
+    use kaspa_consensus_core::hashing::covenant_id::static_address;
     use kaspa_consensus_core::tx::CovenantBinding;
 
     init_allocator_with_default_settings();
@@ -3281,7 +3281,7 @@ async fn unique_covenant_id_reorg_test() {
     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
     let parent_covenant_id = Hash::from_bytes([0x50; 32]);
     let address_key = Hash::from_bytes([0x5a; 32]);
-    let unique_id = unique_covenant_id(parent_covenant_id, address_key);
+    let address = static_address(parent_covenant_id, address_key);
 
     // One output of the parent covenant
     let parent_outpoint = TransactionOutpoint::new(1.into(), 0);
@@ -3291,7 +3291,7 @@ async fn unique_covenant_id_reorg_test() {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
-            p.unique_covenants_activation = ForkActivation::always();
+            p.static_addresses_activation = ForkActivation::always();
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3313,7 +3313,7 @@ async fn unique_covenant_id_reorg_test() {
     let fee = 5000;
     let build = |output: TransactionOutput| {
         let tx = Transaction::new(
-            TX_VERSION_UNIQUE_COVENANTS,
+            TX_VERSION_STATIC_ADDRESSES,
             vec![TransactionInput::new_with_compute_budget(parent_outpoint, vec![], 0, 0)],
             vec![output],
             0,
@@ -3332,7 +3332,7 @@ async fn unique_covenant_id_reorg_test() {
     ));
     let plain_tx = build(TransactionOutput::new(amount - fee, op_true_spk.clone()));
     let claimed_outpoint = TransactionOutpoint::new(claim_tx.id(), 0);
-    let holder = || consensus.get_virtual_unique_covenant_outpoint(unique_id);
+    let holder = || consensus.get_virtual_static_address_outpoint(address);
 
     // A chain whose first block holds the claim
     let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx]).await;
@@ -3357,12 +3357,12 @@ async fn unique_covenant_id_reorg_test() {
     consensus.shutdown(wait_handles);
 }
 
-/// Tests that the script of the parent covenant decides which unique covenant ids are claimed under it. The script
+/// Tests that the script of the parent covenant decides which static addresses are claimed under it. The script
 /// reads the claims its input authorizes: it allows one claim, whose id must be the one the covenant grants under
 /// one address key.
 #[tokio::test]
-async fn unique_covenant_id_parent_script_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
+async fn static_address_parent_script_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
     use kaspa_consensus_core::tx::CovenantBinding;
     use kaspa_txscript::opcodes::codes::{
         OpAuthClaimCount, OpAuthClaimIdx, OpBlake2bWithKey, OpInputCovenantId, OpNumEqualVerify, OpOutputCovenantId, OpTxInputIndex,
@@ -3403,7 +3403,7 @@ async fn unique_covenant_id_parent_script_test() {
         .unwrap()
         .add_op(OpCat)
         .unwrap()
-        .add_data(b"UniqueCovenantID")
+        .add_data(b"StaticAddress")
         .unwrap()
         .add_op(OpBlake2bWithKey)
         .unwrap()
@@ -3419,14 +3419,14 @@ async fn unique_covenant_id_parent_script_test() {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: Some(parent_covenant_id),
-            is_unique_covenant: false,
+            is_static_address: false,
         },
     )];
 
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
-            p.unique_covenants_activation = ForkActivation::always();
+            p.static_addresses_activation = ForkActivation::always();
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3472,7 +3472,7 @@ async fn unique_covenant_id_parent_script_test() {
                 )
             })
             .collect();
-        spend(TX_VERSION_UNIQUE_COVENANTS, outputs)
+        spend(TX_VERSION_STATIC_ADDRESSES, outputs)
     };
 
     // The opcodes that read claims are invalid below version 2, so a version 1 transaction cannot spend the parent

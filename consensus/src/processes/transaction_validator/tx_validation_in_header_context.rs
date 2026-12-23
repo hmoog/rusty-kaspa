@@ -6,7 +6,7 @@ use super::{
     TransactionValidator,
     errors::{TxResult, TxRuleError},
 };
-use crate::constants::{LOCK_TIME_THRESHOLD, TX_VERSION_UNIQUE_COVENANTS};
+use crate::constants::{LOCK_TIME_THRESHOLD, TX_VERSION_STATIC_ADDRESSES};
 use kaspa_consensus_core::tx::Transaction;
 
 pub(crate) enum LockTimeType {
@@ -88,9 +88,9 @@ impl TransactionValidator {
         Ok(())
     }
 
-    // TODO(post-unique-covenants): Remove the contextual check and only leave the isolated one after the HF
+    // TODO(post-static-addresses): Remove the contextual check and only leave the isolated one after the HF
     fn check_transaction_version(&self, tx: &Transaction, block_daa_score: u64) -> TxResult<()> {
-        if tx.version >= TX_VERSION_UNIQUE_COVENANTS && !self.unique_covenants_activation.is_active(block_daa_score) {
+        if tx.version >= TX_VERSION_STATIC_ADDRESSES && !self.static_addresses_activation.is_active(block_daa_score) {
             return Err(TxRuleError::UnknownTxVersion(tx.version));
         }
 

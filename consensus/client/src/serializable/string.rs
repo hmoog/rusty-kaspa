@@ -77,7 +77,7 @@ impl TryFrom<&SerializableUtxoEntry> for cctx::UtxoEntry {
             block_daa_score: utxo.block_daa_score.parse()?,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
-            is_unique_covenant: false,
+            is_static_address: false,
         })
     }
 }

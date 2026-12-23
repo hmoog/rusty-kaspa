@@ -133,7 +133,7 @@ impl TryFrom<protowire::UtxoEntry> for UtxoEntry {
             value.is_coinbase,
             value.covenant_id.map(|x| x.try_into()).transpose()?,
         )
-        .with_unique_covenant(value.is_unique_covenant))
+        .with_static_address(value.is_static_address))
     }
 }
 

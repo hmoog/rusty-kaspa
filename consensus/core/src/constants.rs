@@ -14,11 +14,11 @@ pub const TX_VERSION: u16 = 0;
 /// - gas commitments.
 pub const TX_VERSION_TOCCATA: u16 = 1;
 
-/// The transaction version in which an output can claim a unique covenant id.
+/// The transaction version in which an output can claim a static address.
 ///
 /// Main change enabled relative to [`TX_VERSION_TOCCATA`] (1):
 /// - the address key of an output covenant binding.
-pub const TX_VERSION_UNIQUE_COVENANTS: u16 = 2;
+pub const TX_VERSION_STATIC_ADDRESSES: u16 = 2;
 
 pub const LOCK_TIME_THRESHOLD: u64 = 500_000_000_000;
 

@@ -62,7 +62,7 @@ impl From<RpcUtxoEntry> for UtxoEntry {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
-            is_unique_covenant: false,
+            is_static_address: false,
         }
     }
 }

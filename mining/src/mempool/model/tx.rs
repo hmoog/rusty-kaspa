@@ -45,7 +45,7 @@ impl RbfPolicy {
 /// What two transactions both take, where only one of them can
 pub(crate) enum Contested {
     Outpoint(TransactionOutpoint),
-    UniqueCovenantId(Hash),
+    StaticAddress(Hash),
 }
 
 pub(crate) struct DoubleSpend {
@@ -59,7 +59,7 @@ impl DoubleSpend {
     }
 
     pub fn claim(covenant_id: Hash, owner_id: TransactionId) -> Self {
-        Self { contested: Contested::UniqueCovenantId(covenant_id), owner_id }
+        Self { contested: Contested::StaticAddress(covenant_id), owner_id }
     }
 }
 
@@ -73,7 +73,7 @@ impl From<&DoubleSpend> for RuleError {
     fn from(value: &DoubleSpend) -> Self {
         match value.contested {
             Contested::Outpoint(outpoint) => RuleError::RejectDoubleSpendInMempool(outpoint, value.owner_id),
-            Contested::UniqueCovenantId(covenant_id) => RuleError::RejectDoubleClaimInMempool(covenant_id, value.owner_id),
+            Contested::StaticAddress(covenant_id) => RuleError::RejectDoubleClaimInMempool(covenant_id, value.owner_id),
         }
     }
 }

@@ -264,8 +264,8 @@ pub struct OverrideParams {
     /// Crescendo activation DAA score
     pub crescendo_activation: Option<ForkActivation>,
 
-    /// Unique covenants activation DAA score
-    pub unique_covenants_activation: Option<ForkActivation>,
+    /// Static addresses activation DAA score
+    pub static_addresses_activation: Option<ForkActivation>,
 }
 
 impl From<Params> for OverrideParams {
@@ -295,7 +295,7 @@ impl From<Params> for OverrideParams {
             pruning_proof_m: Some(p.pruning_proof_m),
             blockrate: Some(p.blockrate),
             crescendo_activation: Some(p.crescendo_activation),
-            unique_covenants_activation: Some(p.unique_covenants_activation),
+            static_addresses_activation: Some(p.static_addresses_activation),
         }
     }
 }
@@ -362,8 +362,8 @@ pub struct Params {
     /// Crescendo activation DAA score
     pub crescendo_activation: ForkActivation,
 
-    /// Unique covenants activation DAA score
-    pub unique_covenants_activation: ForkActivation,
+    /// Static addresses activation DAA score
+    pub static_addresses_activation: ForkActivation,
 }
 
 impl Params {
@@ -544,7 +544,7 @@ impl Params {
                 .unwrap_or(self.pre_crescendo_target_time_per_block),
 
             crescendo_activation: overrides.crescendo_activation.unwrap_or(self.crescendo_activation),
-            unique_covenants_activation: overrides.unique_covenants_activation.unwrap_or(self.unique_covenants_activation),
+            static_addresses_activation: overrides.static_addresses_activation.unwrap_or(self.static_addresses_activation),
         }
     }
 }
@@ -656,7 +656,7 @@ pub const MAINNET_PARAMS: Params = Params {
 
     // Roughly 2025-05-05 1500 UTC
     crescendo_activation: ForkActivation::new(110_165_000),
-    unique_covenants_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::never(),
 };
 
 pub const TESTNET_PARAMS: Params = Params {
@@ -713,7 +713,7 @@ pub const TESTNET_PARAMS: Params = Params {
 
     // 18:30 UTC, March 6, 2025
     crescendo_activation: ForkActivation::new(88_657_000),
-    unique_covenants_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::never(),
 };
 
 pub const SIMNET_PARAMS: Params = Params {
@@ -756,7 +756,7 @@ pub const SIMNET_PARAMS: Params = Params {
     pre_crescendo_target_time_per_block: TenBps::target_time_per_block(),
 
     crescendo_activation: ForkActivation::always(),
-    unique_covenants_activation: ForkActivation::always(),
+    static_addresses_activation: ForkActivation::always(),
 };
 
 pub const DEVNET_PARAMS: Params = Params {
@@ -798,7 +798,7 @@ pub const DEVNET_PARAMS: Params = Params {
     pre_crescendo_target_time_per_block: TenBps::target_time_per_block(),
 
     crescendo_activation: ForkActivation::always(),
-    unique_covenants_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::never(),
 };
 
 #[cfg(test)]

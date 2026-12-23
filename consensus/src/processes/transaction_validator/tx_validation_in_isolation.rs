@@ -2,7 +2,7 @@ use super::{
     TransactionValidator,
     errors::{TxResult, TxRuleError},
 };
-use crate::constants::{MAX_SOMPI, TX_VERSION_TOCCATA, TX_VERSION_UNIQUE_COVENANTS};
+use crate::constants::{MAX_SOMPI, TX_VERSION_STATIC_ADDRESSES, TX_VERSION_TOCCATA};
 use kaspa_consensus_core::subnets::{
     CoinbaseSubnetwork, NativeSubnetwork, SUBNETWORK_NAMESPACE_LEN, SUBNETWORK_ZERO_TAIL_LEN, Subnetwork,
 };
@@ -138,7 +138,7 @@ fn check_gas(tx: &Transaction) -> TxResult<()> {
 }
 
 fn check_transaction_version(tx: &Transaction) -> TxResult<()> {
-    if tx.version > TX_VERSION_UNIQUE_COVENANTS {
+    if tx.version > TX_VERSION_STATIC_ADDRESSES {
         return Err(TxRuleError::UnknownTxVersion(tx.version));
     }
     Ok(())
@@ -211,7 +211,7 @@ fn check_tx_version_specific_fields(tx: &Transaction) -> TxResult<()> {
         }
     }
 
-    if tx.version < TX_VERSION_UNIQUE_COVENANTS {
+    if tx.version < TX_VERSION_STATIC_ADDRESSES {
         for (i, output) in tx.outputs.iter().enumerate() {
             if output.covenant.is_some_and(|covenant| covenant.is_claim()) {
                 return Err(TxRuleError::AddressKeyBelowV2(i));
@@ -225,7 +225,7 @@ fn check_tx_version_specific_fields(tx: &Transaction) -> TxResult<()> {
 #[cfg(test)]
 mod tests {
     use kaspa_consensus_core::{
-        constants::{TX_VERSION, TX_VERSION_TOCCATA, TX_VERSION_UNIQUE_COVENANTS},
+        constants::{TX_VERSION, TX_VERSION_STATIC_ADDRESSES, TX_VERSION_TOCCATA},
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE, SubnetworkId},
         tx::{
             ComputeCommit, CovenantBinding, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint,
@@ -397,11 +397,11 @@ mod tests {
         assert_match!(tv.validate_tx_in_isolation(&tx), Ok(()));
         tx.outputs[0].covenant = Some(CovenantBinding::claim(0, 1u64.into(), 2u64.into()));
         assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::AddressKeyBelowV2(0)));
-        tx.version = TX_VERSION_UNIQUE_COVENANTS;
+        tx.version = TX_VERSION_STATIC_ADDRESSES;
         assert_match!(tv.validate_tx_in_isolation(&tx), Ok(()));
 
         let mut tx = valid_tx;
-        tx.version = TX_VERSION_UNIQUE_COVENANTS + 1;
+        tx.version = TX_VERSION_STATIC_ADDRESSES + 1;
         assert_match!(tv.validate_tx_in_isolation(&tx), Err(TxRuleError::UnknownTxVersion(_)));
     }
 

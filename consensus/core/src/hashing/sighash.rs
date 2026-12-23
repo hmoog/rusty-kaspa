@@ -369,7 +369,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 200,
@@ -377,7 +377,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 300,
@@ -385,7 +385,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
             ],
         );
@@ -431,7 +431,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 200,
@@ -439,7 +439,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 300,
@@ -447,7 +447,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
             ],
         );
@@ -465,7 +465,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 200,
@@ -473,7 +473,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 300,
@@ -481,7 +481,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
-                    is_unique_covenant: false,
+                    is_static_address: false,
                 },
             ],
         );

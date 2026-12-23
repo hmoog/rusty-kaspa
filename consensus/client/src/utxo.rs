@@ -140,7 +140,7 @@ impl From<&UtxoEntry> for cctx::UtxoEntry {
             block_daa_score: utxo.block_daa_score,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
-            is_unique_covenant: false,
+            is_static_address: false,
         }
         // value.entry.clone()
     }

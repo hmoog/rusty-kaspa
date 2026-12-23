@@ -250,7 +250,7 @@ impl VirtualStores {
                 db,
                 utxoset_cache_policy,
                 DatabaseStorePrefixes::VirtualUtxoset.into(),
-                DatabaseStorePrefixes::VirtualUniqueCovenants.into(),
+                DatabaseStorePrefixes::VirtualStaticAddresses.into(),
             ),
         }
     }

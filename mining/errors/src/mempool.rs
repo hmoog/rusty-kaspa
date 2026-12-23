@@ -34,7 +34,7 @@ pub enum RuleError {
     #[error("output {0} already spent by transaction {1} in the mempool")]
     RejectDoubleSpendInMempool(TransactionOutpoint, TransactionId),
 
-    #[error("unique covenant id {0} already claimed by transaction {1} in the mempool")]
+    #[error("static address {0} already claimed by transaction {1} in the mempool")]
     RejectDoubleClaimInMempool(Hash, TransactionId),
 
     #[error("replace by fee found no double spending transaction in the mempool")]

@@ -22,7 +22,7 @@ mod tests {
         block::TemplateBuildMode,
         coinbase::MinerData,
         config::constants::consensus::{DEFAULT_GAS_PER_LANE_LIMIT, DEFAULT_LANES_PER_BLOCK_LIMIT},
-        constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KASPA, TX_VERSION, TX_VERSION_UNIQUE_COVENANTS},
+        constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KASPA, TX_VERSION, TX_VERSION_STATIC_ADDRESSES},
         errors::tx::TxRuleError,
         mass::{BlockLaneLimits, BlockMassLimits, NonContextualMasses, transaction_estimated_serialized_size},
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
@@ -355,7 +355,7 @@ mod tests {
         }
     }
 
-    /// test_double_claim_in_mempool verifies that two transactions claiming the same unique covenant id exclude each other
+    /// test_double_claim_in_mempool verifies that two transactions claiming the same static address exclude each other
     /// like a double spend, though they spend different outputs: in the mempool, and when a block brings one of them.
     #[test]
     fn test_double_claim_in_mempool() {
@@ -367,7 +367,7 @@ mod tests {
             let [transaction, double_claiming_transaction] = [500, 600].map(|funds| {
                 let parent_tx = create_transaction_without_input(vec![funds * SOMPI_PER_KASPA]);
                 let mut child_tx = create_transaction(&parent_tx, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
-                child_tx.version = TX_VERSION_UNIQUE_COVENANTS;
+                child_tx.version = TX_VERSION_STATIC_ADDRESSES;
                 child_tx.outputs[0].covenant = Some(claim);
                 child_tx.finalize();
                 consensus.add_transaction(parent_tx, 1);
@@ -408,17 +408,17 @@ mod tests {
         }
     }
 
-    /// test_unorphaned_spend_of_unique_covenant_from_block verifies that an orphan whose parent arrives in a block spends
-    /// an entry marked as carrying a unique covenant id, when the output of the parent continues one.
+    /// test_unorphaned_spend_of_static_address_from_block verifies that an orphan whose parent arrives in a block spends
+    /// an entry marked as carrying a static address, when the output of the parent continues one.
     #[test]
-    fn test_unorphaned_spend_of_unique_covenant_from_block() {
+    fn test_unorphaned_spend_of_static_address_from_block() {
         let consensus = Arc::new(ConsensusMock::new());
         let mining_manager = default_mining_manager();
 
-        // The consensus knows an output that claims a unique covenant id
+        // The consensus knows an output that claims a static address
         let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
         let mut claim_tx = create_transaction_without_input(vec![500 * SOMPI_PER_KASPA]);
-        claim_tx.version = TX_VERSION_UNIQUE_COVENANTS;
+        claim_tx.version = TX_VERSION_STATIC_ADDRESSES;
         claim_tx.outputs[0].covenant = Some(claim);
         claim_tx.finalize();
         consensus.add_transaction(claim_tx.clone(), 1);
@@ -426,7 +426,7 @@ mod tests {
         // A transaction passes the id to its output, which an orphan spends
         let continue_id = |parent: &Transaction| {
             let mut tx = create_transaction(parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
-            tx.version = TX_VERSION_UNIQUE_COVENANTS;
+            tx.version = TX_VERSION_STATIC_ADDRESSES;
             tx.outputs[0].covenant = Some(CovenantBinding::new(0, claim.covenant_id));
             tx.finalize();
             tx
@@ -452,8 +452,8 @@ mod tests {
             .get_transaction(&orphan.id(), TransactionQuery::TransactionsOnly)
             .expect("the orphan should be in the mempool once its parent arrived in a block");
         assert!(
-            unorphaned.entries[0].as_ref().expect("the entry of the parent output").is_unique_covenant,
-            "the entry of an output that continues a unique covenant id should be marked"
+            unorphaned.entries[0].as_ref().expect("the entry of the parent output").is_static_address,
+            "the entry of an output that continues a static address should be marked"
         );
     }
 

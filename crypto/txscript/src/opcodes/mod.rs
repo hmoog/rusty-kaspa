@@ -8,7 +8,7 @@ use crate::{
     data_stack::{OpcodeData, StackEntry, serialize_i64},
 };
 use blake2b_simd::Params;
-use kaspa_consensus_core::constants::TX_VERSION_UNIQUE_COVENANTS;
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
 use kaspa_consensus_core::hashing::sighash::SigHashReusedValues;
 use kaspa_consensus_core::hashing::sighash_type::SigHashType;
 use kaspa_consensus_core::mass::ScriptUnits;
@@ -1509,7 +1509,7 @@ opcode_list! {
     opcode OpAuthClaimCount<0xdb, 1>(self, vm) {
         match vm.script_source {
             ScriptSource::TxInput{tx, ..} => {
-                if tx.tx().version < TX_VERSION_UNIQUE_COVENANTS {
+                if tx.tx().version < TX_VERSION_STATIC_ADDRESSES {
                     return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
                 }
                 let [input_idx]: [i32; 1] = vm.dstack.pop_items()?;
@@ -1529,7 +1529,7 @@ opcode_list! {
     opcode OpAuthClaimIdx<0xdc, 1>(self, vm) {
         match vm.script_source {
             ScriptSource::TxInput{tx, ..} => {
-                if tx.tx().version < TX_VERSION_UNIQUE_COVENANTS {
+                if tx.tx().version < TX_VERSION_STATIC_ADDRESSES {
                     return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
                 }
                 let [input_idx, k] = i32s_to_usizes(vm.dstack.pop_items()?)?;

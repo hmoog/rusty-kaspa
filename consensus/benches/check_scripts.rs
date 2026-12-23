@@ -48,7 +48,7 @@ fn mock_tx_with_payload(inputs_count: usize, non_uniq_signatures: usize, payload
             block_daa_score: 333,
             is_coinbase: false,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         });
         kps.push(kp);
     }
@@ -68,7 +68,7 @@ fn mock_tx_with_payload(inputs_count: usize, non_uniq_signatures: usize, payload
             block_daa_score: 444,
             is_coinbase: false,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         });
     }
 

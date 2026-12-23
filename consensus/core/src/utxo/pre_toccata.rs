@@ -64,7 +64,7 @@ impl From<PreToccataUtxoEntry> for UtxoEntry {
             block_daa_score: e.block_daa_score,
             is_coinbase: e.is_coinbase,
             covenant_id: None,
-            is_unique_covenant: false,
+            is_static_address: false,
         }
     }
 }

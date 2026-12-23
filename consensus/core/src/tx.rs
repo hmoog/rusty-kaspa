@@ -195,8 +195,8 @@ impl TransactionOutput {
 
     /// Returns the UTXO entry the output leaves once its transaction is accepted at `block_daa_score`.
     ///
-    /// Whether its covenant id is a unique one depends on the inputs of the transaction and is given.
-    pub fn utxo_entry(&self, block_daa_score: u64, is_coinbase: bool, is_unique_covenant: bool) -> UtxoEntry {
+    /// Whether its covenant id is a static address depends on the inputs of the transaction and is given.
+    pub fn utxo_entry(&self, block_daa_score: u64, is_coinbase: bool, is_static_address: bool) -> UtxoEntry {
         UtxoEntry::new(
             self.value,
             self.script_public_key.clone(),
@@ -204,7 +204,7 @@ impl TransactionOutput {
             is_coinbase,
             self.covenant.map(|binding| binding.covenant_id),
         )
-        .with_unique_covenant(is_unique_covenant)
+        .with_static_address(is_static_address)
     }
 }
 
@@ -218,11 +218,11 @@ pub struct CovenantBinding {
     /// Genesis covenant ids are computed by
     /// [`covenant_id()`](fn@crate::hashing::covenant_id::covenant_id).
     pub covenant_id: Hash,
-    /// Key under which the output claims a unique covenant id from the covenant
+    /// Key under which the output claims a static address from the covenant
     /// of its authorizing input.
     ///
     /// A claimed id is computed by
-    /// [`unique_covenant_id()`](fn@crate::hashing::covenant_id::unique_covenant_id)
+    /// [`static_address()`](fn@crate::hashing::covenant_id::static_address)
     /// and is carried by at most one unspent output at a time.
     #[serde(default)]
     pub address_key: Option<Hash>,
@@ -234,13 +234,13 @@ impl CovenantBinding {
         Self { authorizing_input, covenant_id, address_key: None }
     }
 
-    /// Binds an output that claims the unique covenant id `parent_covenant_id` grants under `address_key`.
+    /// Binds an output that claims the static address `parent_covenant_id` grants under `address_key`.
     pub fn claim(authorizing_input: u16, parent_covenant_id: Hash, address_key: Hash) -> Self {
-        let covenant_id = crate::hashing::covenant_id::unique_covenant_id(parent_covenant_id, address_key);
+        let covenant_id = crate::hashing::covenant_id::static_address(parent_covenant_id, address_key);
         Self { authorizing_input, covenant_id, address_key: Some(address_key) }
     }
 
-    /// Returns whether the output claims its covenant id as a unique one.
+    /// Returns whether the output claims its covenant id as a static address.
     pub fn is_claim(&self) -> bool {
         self.address_key.is_some()
     }
@@ -478,8 +478,8 @@ impl Transaction {
 }
 
 impl Transaction {
-    /// Returns the unique covenant ids the transaction claims.
-    pub fn claimed_covenant_ids(&self) -> impl Iterator<Item = Hash> + '_ {
+    /// Returns the static addresses the transaction claims.
+    pub fn claimed_static_addresses(&self) -> impl Iterator<Item = Hash> + '_ {
         self.outputs.iter().filter_map(|output| output.covenant.filter(CovenantBinding::is_claim).map(|binding| binding.covenant_id))
     }
 
@@ -600,18 +600,18 @@ pub trait VerifiableTransaction {
 
     /// Returns the UTXO entry the output at `index` leaves once the transaction is accepted at `block_daa_score`.
     ///
-    /// The covenant id of the output is a unique one if the output claims it, or if it continues one that its
+    /// The covenant id of the output is a static address if the output claims it, or if it continues one that its
     /// authorizing input carries.
     fn output_utxo_entry(&self, index: usize, block_daa_score: u64) -> Option<UtxoEntry>
     where
         Self: Sized,
     {
         let output = self.outputs().get(index)?;
-        let is_unique_covenant = output.covenant.is_some_and(|binding| {
+        let is_static_address = output.covenant.is_some_and(|binding| {
             let authorizing_entry = self.utxo(binding.authorizing_input as usize);
-            binding.is_claim() || authorizing_entry.is_some_and(|entry| entry.unique_covenant_id() == Some(binding.covenant_id))
+            binding.is_claim() || authorizing_entry.is_some_and(|entry| entry.static_address() == Some(binding.covenant_id))
         });
-        Some(output.utxo_entry(block_daa_score, self.is_coinbase(), is_unique_covenant))
+        Some(output.utxo_entry(block_daa_score, self.is_coinbase(), is_static_address))
     }
 
     fn payload_digest(&self) -> Hash {
@@ -1290,16 +1290,16 @@ version = 1
         }
     }
 
-    /// The entry of an output is marked if the output claims its covenant id or continues a unique one.
+    /// The entry of an output is marked if the output claims a static address or continues one.
     #[test]
-    fn test_output_utxo_entries_mark_unique_covenants() {
-        use crate::constants::TX_VERSION_UNIQUE_COVENANTS;
+    fn test_output_utxo_entries_mark_static_addresses() {
+        use crate::constants::TX_VERSION_STATIC_ADDRESSES;
 
         let [carried, parent, key] = [1, 2, 3].map(Hash::from_u64_word);
-        let claimed = hashing::covenant_id::unique_covenant_id(parent, key);
+        let claimed = hashing::covenant_id::static_address(parent, key);
         let spk = ScriptPublicKey::default();
         let tx = Transaction::new(
-            TX_VERSION_UNIQUE_COVENANTS,
+            TX_VERSION_STATIC_ADDRESSES,
             vec![
                 TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 0), vec![], 0, 0),
                 TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 1), vec![], 0, 0),
@@ -1316,13 +1316,13 @@ version = 1
             vec![],
         );
         let entries = vec![
-            UtxoEntry::new(10, spk.clone(), 5, false, Some(carried)).with_unique_covenant(true),
+            UtxoEntry::new(10, spk.clone(), 5, false, Some(carried)).with_static_address(true),
             UtxoEntry::new(10, spk.clone(), 5, false, Some(parent)),
         ];
         let tx = PopulatedTransaction::new(&tx, entries);
 
         let marks: Vec<_> =
-            tx.output_utxo_entries(7).map(|(outpoint, entry)| (outpoint.index, entry.covenant_id, entry.is_unique_covenant)).collect();
+            tx.output_utxo_entries(7).map(|(outpoint, entry)| (outpoint.index, entry.covenant_id, entry.is_static_address)).collect();
         assert_eq!(marks, vec![(0, Some(carried), true), (1, Some(claimed), true), (2, Some(parent), false), (3, None, false)]);
 
         // A single output leaves the same entry

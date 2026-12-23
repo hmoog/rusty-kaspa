@@ -7,27 +7,27 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub type UtxoCollection = HashMap<TransactionOutpoint, UtxoEntry>;
 
-/// A UTXO collection that also finds the entry that carries a unique covenant id.
+/// A UTXO collection that also finds the entry that carries a static address.
 ///
 /// The entries are read as those of a [`UtxoCollection`] and change through the methods of this type, which
-/// keep the unique covenant ids in step with them. It is serialized as the collection of its entries.
+/// keep the static addresses in step with them. It is serialized as the collection of its entries.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct IndexedUtxoCollection {
     entries: UtxoCollection,
-    /// The unique covenant ids the entries carry, each with the outpoint of its entry.
-    unique_covenants: HashMap<Hash, TransactionOutpoint>,
+    /// The static addresses the entries carry, each with the outpoint of its entry.
+    static_addresses: HashMap<Hash, TransactionOutpoint>,
 }
 
 impl IndexedUtxoCollection {
     /// Inserts the entry under the outpoint and returns the entry it replaces.
     pub fn insert(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> Option<UtxoEntry> {
-        let unique_covenant_id = entry.unique_covenant_id();
+        let static_address = entry.static_address();
         let replaced = self.entries.insert(outpoint, entry);
         if let Some(replaced) = &replaced {
-            self.forget_unique_covenant(&outpoint, replaced);
+            self.forget_static_address(&outpoint, replaced);
         }
-        if let Some(covenant_id) = unique_covenant_id {
-            self.unique_covenants.insert(covenant_id, outpoint);
+        if let Some(covenant_id) = static_address {
+            self.static_addresses.insert(covenant_id, outpoint);
         }
         replaced
     }
@@ -35,7 +35,7 @@ impl IndexedUtxoCollection {
     /// Removes the entry under the outpoint and returns it.
     pub fn remove(&mut self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
         let removed = self.entries.remove(outpoint)?;
-        self.forget_unique_covenant(outpoint, &removed);
+        self.forget_static_address(outpoint, &removed);
         Some(removed)
     }
 
@@ -49,25 +49,25 @@ impl IndexedUtxoCollection {
     /// Removes all entries.
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.unique_covenants.clear();
+        self.static_addresses.clear();
     }
 
-    /// Returns the outpoint of the entry that carries the unique covenant id.
-    pub fn unique_covenant_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        self.unique_covenants.get(covenant_id).copied()
+    /// Returns the outpoint of the entry that carries the static address.
+    pub fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+        self.static_addresses.get(covenant_id).copied()
     }
 
-    /// Returns the unique covenant ids the entries carry, each with the outpoint of its entry.
-    pub fn unique_covenants(&self) -> impl Iterator<Item = (Hash, TransactionOutpoint)> + Clone + '_ {
-        self.unique_covenants.iter().map(|(covenant_id, outpoint)| (*covenant_id, *outpoint))
+    /// Returns the static addresses the entries carry, each with the outpoint of its entry.
+    pub fn static_addresses(&self) -> impl Iterator<Item = (Hash, TransactionOutpoint)> + Clone + '_ {
+        self.static_addresses.iter().map(|(covenant_id, outpoint)| (*covenant_id, *outpoint))
     }
 
-    /// Forgets the unique covenant id of an entry that left the collection, unless another entry carries it by now.
-    fn forget_unique_covenant(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) {
-        if let Some(covenant_id) = entry.unique_covenant_id()
-            && self.unique_covenants.get(&covenant_id) == Some(outpoint)
+    /// Forgets the static address of an entry that left the collection, unless another entry carries it by now.
+    fn forget_static_address(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) {
+        if let Some(covenant_id) = entry.static_address()
+            && self.static_addresses.get(&covenant_id) == Some(outpoint)
         {
-            self.unique_covenants.remove(&covenant_id);
+            self.static_addresses.remove(&covenant_id);
         }
     }
 }
@@ -82,11 +82,11 @@ impl Deref for IndexedUtxoCollection {
 
 impl From<UtxoCollection> for IndexedUtxoCollection {
     fn from(entries: UtxoCollection) -> Self {
-        let unique_covenants = entries
+        let static_addresses = entries
             .iter()
-            .filter_map(|(outpoint, entry)| entry.unique_covenant_id().map(|covenant_id| (covenant_id, *outpoint)))
+            .filter_map(|(outpoint, entry)| entry.static_address().map(|covenant_id| (covenant_id, *outpoint)))
             .collect();
-        Self { entries, unique_covenants }
+        Self { entries, static_addresses }
     }
 }
 
@@ -145,8 +145,8 @@ impl UtxoView for UtxoCollection {
 
     /// A plain collection is keyed by outpoint only, so this visits its entries. A UTXO set store and the
     /// sides of a UTXO diff find the outpoint by the id.
-    fn unique_covenant_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        self.iter().find(|(_, entry)| entry.unique_covenant_id() == Some(*covenant_id)).map(|(outpoint, _)| *outpoint)
+    fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+        self.iter().find(|(_, entry)| entry.static_address() == Some(*covenant_id)).map(|(outpoint, _)| *outpoint)
     }
 }
 

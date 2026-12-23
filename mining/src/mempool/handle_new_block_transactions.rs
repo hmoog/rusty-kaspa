@@ -87,7 +87,7 @@ impl Mempool {
                 transactions_to_remove.insert(*redeemer_id);
             }
         }
-        for covenant_id in transaction.claimed_covenant_ids() {
+        for covenant_id in transaction.claimed_static_addresses() {
             if let Some(claimer_id) = self.transaction_pool.get_claim_owner_id(&covenant_id) {
                 transactions_to_remove.insert(*claimer_id);
             }

@@ -22,7 +22,7 @@ pub struct TransactionValidator {
     ghostdag_k: KType,
     sig_cache: Cache<SigCacheKey, bool>,
     mass_per_sig_op: u64,
-    unique_covenants_activation: ForkActivation,
+    static_addresses_activation: ForkActivation,
 
     pub(crate) mass_calculator: MassCalculator,
 }
@@ -40,7 +40,7 @@ impl TransactionValidator {
         counters: Arc<TxScriptCacheCounters>,
         mass_calculator: MassCalculator,
         mass_per_sig_op: u64,
-        unique_covenants_activation: ForkActivation,
+        static_addresses_activation: ForkActivation,
     ) -> Self {
         Self {
             max_tx_inputs,
@@ -53,7 +53,7 @@ impl TransactionValidator {
             sig_cache: Cache::with_counters(10_000, counters),
             mass_calculator,
             mass_per_sig_op,
-            unique_covenants_activation,
+            static_addresses_activation,
         }
     }
 
@@ -78,7 +78,7 @@ impl TransactionValidator {
             sig_cache: Cache::with_counters(10_000, counters),
             mass_calculator: MassCalculator::new(0, 0, 0),
             mass_per_sig_op: 0,
-            unique_covenants_activation: ForkActivation::never(),
+            static_addresses_activation: ForkActivation::never(),
         }
     }
 }

@@ -9,5 +9,5 @@ pub(crate) type MempoolTransactionCollection = HashMap<TransactionId, MempoolTra
 /// OutpointIndex maps an outpoint to a transaction id
 pub(crate) type OutpointIndex = HashMap<TransactionOutpoint, TransactionId>;
 
-/// CovenantClaimIndex maps a unique covenant id to the id of the transaction claiming it
-pub(crate) type CovenantClaimIndex = HashMap<Hash, TransactionId>;
+/// StaticAddressIndex maps a static address to the id of the transaction claiming it
+pub(crate) type StaticAddressIndex = HashMap<Hash, TransactionId>;

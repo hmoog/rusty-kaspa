@@ -49,9 +49,9 @@ pub enum DatabaseStorePrefixes {
     // Stores a succinct pruning proof descriptor
     PruningProofDescriptor = 33,
 
-    // Outpoints of the outputs that carry a unique covenant id, one index for each UTXO set
-    PruningUniqueCovenants = 34,
-    VirtualUniqueCovenants = 35,
+    // Outpoints of the outputs that carry a static address, one index for each UTXO set
+    PruningStaticAddresses = 34,
+    VirtualStaticAddresses = 35,
 
     // ---- Ghostdag Proof
     TempGhostdag = 40,

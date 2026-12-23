@@ -458,10 +458,10 @@ impl VirtualStateProcessor {
         Ok(())
     }
 
-    /// Checks that no unspent output carries a unique covenant id the transaction claims.
+    /// Checks that no unspent output carries a static address the transaction claims.
     fn check_covenant_claims(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
-        match tx.tx().claimed_covenant_ids().find(|covenant_id| utxo_view.unique_covenant_outpoint(covenant_id).is_some()) {
-            Some(covenant_id) => Err(TxRuleError::UniqueCovenantIdAlreadyClaimed(covenant_id)),
+        match tx.tx().claimed_static_addresses().find(|covenant_id| utxo_view.static_address_outpoint(covenant_id).is_some()) {
+            Some(covenant_id) => Err(TxRuleError::StaticAddressAlreadyClaimed(covenant_id)),
             None => Ok(()),
         }
     }

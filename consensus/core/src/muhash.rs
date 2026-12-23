@@ -56,8 +56,8 @@ fn write_utxo(writer: &mut impl HasherBase, entry: &UtxoEntry, outpoint: &Transa
         .write_var_bytes(entry.script_public_key.script());
     if let Some(covenant_id) = entry.covenant_id {
         writer.update(covenant_id);
-        // A unique covenant id is followed by one more byte, so the other entries hash as they did
-        if entry.is_unique_covenant {
+        // A static address is followed by one more byte, so the other entries hash as they did
+        if entry.is_static_address {
             writer.write_bool(true);
         }
     }

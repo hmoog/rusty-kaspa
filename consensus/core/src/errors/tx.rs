@@ -117,8 +117,8 @@ pub enum TxRuleError {
     #[error("covenants error: {0}")]
     CovenantsError(#[from] CovenantsError),
 
-    #[error("an unspent output already carries the claimed unique covenant id {0}")]
-    UniqueCovenantIdAlreadyClaimed(Hash),
+    #[error("an unspent output already carries the claimed static address {0}")]
+    StaticAddressAlreadyClaimed(Hash),
 }
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]

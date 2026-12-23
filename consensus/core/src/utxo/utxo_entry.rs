@@ -29,8 +29,8 @@ pub struct UtxoEntry {
     pub is_coinbase: bool,
     #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = covenantId))]
     pub covenant_id: Option<Hash>,
-    #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = isUniqueCovenant))]
-    pub is_unique_covenant: bool,
+    #[cfg_attr(feature = "wasm32-sdk", wasm_bindgen(js_name = isStaticAddress))]
+    pub is_static_address: bool,
 }
 
 impl UtxoEntry {
@@ -41,18 +41,18 @@ impl UtxoEntry {
         is_coinbase: bool,
         covenant_id: Option<Hash>,
     ) -> Self {
-        Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_unique_covenant: false }
+        Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address: false }
     }
 
-    /// Returns the entry with its covenant id marked as unique or as ordinary.
-    pub fn with_unique_covenant(mut self, is_unique_covenant: bool) -> Self {
-        self.is_unique_covenant = is_unique_covenant;
+    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id.
+    pub fn with_static_address(mut self, is_static_address: bool) -> Self {
+        self.is_static_address = is_static_address;
         self
     }
 
-    /// Returns the covenant id if it is a unique one.
-    pub fn unique_covenant_id(&self) -> Option<Hash> {
-        self.covenant_id.filter(|_| self.is_unique_covenant)
+    /// Returns the covenant id if it is a static address.
+    pub fn static_address(&self) -> Option<Hash> {
+        self.covenant_id.filter(|_| self.is_static_address)
     }
 }
 
@@ -75,11 +75,11 @@ struct UtxoEntryHumanReadable {
     #[serde(default)]
     covenant_id: Option<Hash>,
     #[serde(default)]
-    is_unique_covenant: bool,
+    is_static_address: bool,
 }
 
 /// Borrowing counterpart of [`UtxoEntryHumanReadable`] for serialization. An entry whose covenant id is
-/// not unique has no `isUniqueCovenant` field.
+/// not a static address has no `isStaticAddress` field.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UtxoEntryHumanReadableRef<'a> {
@@ -89,20 +89,20 @@ struct UtxoEntryHumanReadableRef<'a> {
     is_coinbase: bool,
     covenant_id: &'a Option<Hash>,
     #[serde(skip_serializing_if = "core::ops::Not::not")]
-    is_unique_covenant: bool,
+    is_static_address: bool,
 }
 
 /// Binary form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
-/// for a unique one. The first two are the bytes of an `Option<Hash>`.
+/// for a static address. The first two are the bytes of an `Option<Hash>`.
 struct CovenantIdTag {
     covenant_id: Option<Hash>,
-    is_unique: bool,
+    is_static_address: bool,
 }
 
 impl Serialize for CovenantIdTag {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.covenant_id {
-            Some(covenant_id) if self.is_unique => {
+            Some(covenant_id) if self.is_static_address => {
                 let mut tuple = serializer.serialize_tuple(2)?;
                 tuple.serialize_element(&2u8)?;
                 tuple.serialize_element(&covenant_id)?;
@@ -131,7 +131,7 @@ impl<'de> Deserialize<'de> for CovenantIdTag {
                     1 | 2 => Some(seq.next_element()?.ok_or_else(|| DeError::invalid_length(1, &self))?),
                     _ => return Err(DeError::invalid_value(Unexpected::Unsigned(tag as u64), &self)),
                 };
-                Ok(CovenantIdTag { covenant_id, is_unique: tag == 2 })
+                Ok(CovenantIdTag { covenant_id, is_static_address: tag == 2 })
             }
         }
 
@@ -148,11 +148,11 @@ impl Serialize for UtxoEntry {
                 block_daa_score: self.block_daa_score,
                 is_coinbase: self.is_coinbase,
                 covenant_id: &self.covenant_id,
-                is_unique_covenant: self.is_unique_covenant,
+                is_static_address: self.is_static_address,
             }
             .serialize(serializer)
         } else {
-            let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_unique: self.is_unique_covenant };
+            let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_static_address: self.is_static_address };
             let mut state = serializer.serialize_struct("UtxoEntry", 5)?;
             state.serialize_field("amount", &self.amount)?;
             state.serialize_field("scriptPublicKey", &self.script_public_key)?;
@@ -172,7 +172,7 @@ impl From<UtxoEntryHumanReadable> for UtxoEntry {
             block_daa_score: e.block_daa_score,
             is_coinbase: e.is_coinbase,
             covenant_id: e.covenant_id,
-            is_unique_covenant: e.is_unique_covenant,
+            is_static_address: e.is_static_address,
         }
     }
 }
@@ -195,12 +195,12 @@ impl<'de> Deserialize<'de> for UtxoEntry {
                 let is_coinbase: bool = seq.next_element()?.ok_or_else(|| DeError::invalid_length(3, &self))?;
                 // Pre-Toccata entries have no trailing tag; the
                 // bincode reader hits EOF here and we treat that as None.
-                let CovenantIdTag { covenant_id, is_unique: is_unique_covenant } = match seq.next_element::<CovenantIdTag>() {
+                let CovenantIdTag { covenant_id, is_static_address } = match seq.next_element::<CovenantIdTag>() {
                     Ok(Some(value)) => value,
-                    Ok(None) | Err(_) => CovenantIdTag { covenant_id: None, is_unique: false },
+                    Ok(None) | Err(_) => CovenantIdTag { covenant_id: None, is_static_address: false },
                 };
 
-                Ok(UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_unique_covenant })
+                Ok(UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address })
             }
         }
 
@@ -326,38 +326,38 @@ mod tests {
         assert_eq!(utxo, decoded);
     }
 
-    /// A unique covenant id is told from an ordinary one by the tag byte alone (`0x02` in place of `0x01`),
+    /// A static address is told from an ordinary covenant id by the tag byte alone (`0x02` in place of `0x01`),
     /// so entries without one keep the bytes above.
     #[test]
-    fn unique_covenant_is_encoded_in_the_tag() {
+    fn static_address_is_encoded_in_the_tag() {
         let ordinary = shared_expected(Some(Hash::from_bytes([0x5a; 32])));
-        let unique = ordinary.clone().with_unique_covenant(true);
-        assert_eq!(unique.unique_covenant_id(), Some(Hash::from_bytes([0x5a; 32])));
-        assert_eq!(ordinary.unique_covenant_id(), None);
+        let marked = ordinary.clone().with_static_address(true);
+        assert_eq!(marked.static_address(), Some(Hash::from_bytes([0x5a; 32])));
+        assert_eq!(ordinary.static_address(), None);
 
         let mut expected = bytes_from_hex(POST_TOCCATA_SOME_HEX);
         let tag = expected.len() - 33;
         assert_eq!(expected[tag], 1);
         expected[tag] = 2;
 
-        let bytes = bincode::serialize(&unique).unwrap();
+        let bytes = bincode::serialize(&marked).unwrap();
         assert_eq!(bytes, expected);
-        assert_eq!(bincode::deserialize::<UtxoEntry>(&bytes).unwrap(), unique);
+        assert_eq!(bincode::deserialize::<UtxoEntry>(&bytes).unwrap(), marked);
 
         // The tag is read in place, so entries of both kinds decode one after another
-        let entries = vec![unique.clone(), shared_expected(None), ordinary, unique];
+        let entries = vec![marked.clone(), shared_expected(None), ordinary, marked];
         let bytes = bincode::serialize(&entries).unwrap();
         assert_eq!(bincode::deserialize::<Vec<UtxoEntry>>(&bytes).unwrap(), entries);
     }
 
     #[test]
-    fn json_roundtrip_with_unique_covenant() {
+    fn json_roundtrip_with_static_address() {
         let ordinary = UtxoEntry::new(123_456, spk(0, &[0xab, 0xcd]), 99, false, Some(Hash::from_bytes([0x5a; 32])));
-        let unique = ordinary.clone().with_unique_covenant(true);
+        let marked = ordinary.clone().with_static_address(true);
 
-        let json = serde_json::to_value(&unique).unwrap();
-        assert_eq!(json["isUniqueCovenant"], true);
-        assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), unique);
-        assert!(serde_json::to_value(&ordinary).unwrap().get("isUniqueCovenant").is_none());
+        let json = serde_json::to_value(&marked).unwrap();
+        assert_eq!(json["isStaticAddress"], true);
+        assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), marked);
+        assert!(serde_json::to_value(&ordinary).unwrap().get("isStaticAddress").is_none());
     }
 }

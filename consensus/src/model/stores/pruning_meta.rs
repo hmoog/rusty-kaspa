@@ -27,7 +27,7 @@ impl PruningMetaStores {
                 db.clone(),
                 utxoset_cache_policy,
                 DatabaseStorePrefixes::PruningUtxoset.into(),
-                DatabaseStorePrefixes::PruningUniqueCovenants.into(),
+                DatabaseStorePrefixes::PruningStaticAddresses.into(),
             ),
             utxoset_position_access: CachedDbItem::new(db.clone(), DatabaseStorePrefixes::PruningUtxosetPosition.into()),
             utxoset_stable_flag_access: CachedDbItem::new(db.clone(), DatabaseStorePrefixes::PruningUtxosetSyncFlag.into()),

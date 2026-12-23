@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::mempool::{
     errors::RuleResult,
     model::{
-        map::{CovenantClaimIndex, OutpointIndex},
+        map::{OutpointIndex, StaticAddressIndex},
         tx::DoubleSpend,
     },
 };
@@ -12,12 +12,12 @@ use kaspa_hashes::Hash;
 
 pub(crate) struct MempoolOutpointSpenders {
     outpoint_owner_id: OutpointIndex,
-    claim_owner_id: CovenantClaimIndex,
+    claim_owner_id: StaticAddressIndex,
 }
 
 impl MempoolOutpointSpenders {
     pub(crate) fn new() -> Self {
-        Self { outpoint_owner_id: OutpointIndex::default(), claim_owner_id: CovenantClaimIndex::default() }
+        Self { outpoint_owner_id: OutpointIndex::default(), claim_owner_id: StaticAddressIndex::default() }
     }
 
     pub(crate) fn add_transaction(&mut self, transaction: &MutableTransaction) {
@@ -26,7 +26,7 @@ impl MempoolOutpointSpenders {
         for input in transaction.tx.inputs.iter() {
             self.outpoint_owner_id.insert(input.previous_outpoint, transaction_id);
         }
-        for covenant_id in transaction.tx.claimed_covenant_ids() {
+        for covenant_id in transaction.tx.claimed_static_addresses() {
             self.claim_owner_id.insert(covenant_id, transaction_id);
         }
     }
@@ -35,7 +35,7 @@ impl MempoolOutpointSpenders {
         for input in transaction.tx.inputs.iter() {
             self.outpoint_owner_id.remove(&input.previous_outpoint);
         }
-        for covenant_id in transaction.tx.claimed_covenant_ids() {
+        for covenant_id in transaction.tx.claimed_static_addresses() {
             self.claim_owner_id.remove(&covenant_id);
         }
     }
@@ -49,7 +49,7 @@ impl MempoolOutpointSpenders {
     }
 
     /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends,
-    /// or claiming a unique covenant id this transaction claims
+    /// or claiming a static address this transaction claims
     pub(crate) fn check_double_spends(&self, transaction: &MutableTransaction) -> RuleResult<()> {
         match self.get_first_double_spend(transaction) {
             Some(double_spend) => Err(double_spend.into()),
@@ -66,7 +66,7 @@ impl MempoolOutpointSpenders {
                 return Some(DoubleSpend::new(input.previous_outpoint, *existing_transaction_id));
             }
         }
-        for covenant_id in transaction.tx.claimed_covenant_ids() {
+        for covenant_id in transaction.tx.claimed_static_addresses() {
             if let Some(existing_transaction_id) = self.get_claim_owner_id(&covenant_id)
                 && *existing_transaction_id != transaction_id
             {
@@ -89,7 +89,7 @@ impl MempoolOutpointSpenders {
                 double_spends.push(DoubleSpend::new(input.previous_outpoint, *existing_transaction_id));
             }
         }
-        for covenant_id in transaction.tx.claimed_covenant_ids() {
+        for covenant_id in transaction.tx.claimed_static_addresses() {
             if let Some(existing_transaction_id) = self.get_claim_owner_id(&covenant_id)
                 && *existing_transaction_id != transaction_id
                 && visited.insert(*existing_transaction_id)
