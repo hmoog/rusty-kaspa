@@ -306,7 +306,7 @@ pub struct RpcCovenantBinding(pub CovenantBinding);
 
 impl RpcCovenantBinding {
     pub fn new(authorizing_input: u16, covenant_id: Hash) -> Self {
-        Self(CovenantBinding::new(authorizing_input, covenant_id))
+        Self(CovenantBinding { authorizing_input, covenant_id, address_key: None })
     }
 }
 

@@ -5,7 +5,7 @@ use kaspa_consensus_core::{
         args::{TransactionValidationArgs, TransactionValidationBatchArgs},
     },
     constants::UNACCEPTED_DAA_SCORE,
-    tx::{MutableTransaction, VerifiableTransaction},
+    tx::{MutableTransaction, UtxoEntry, VerifiableTransaction},
 };
 use kaspa_mining_errors::mempool::RuleError;
 
@@ -26,13 +26,18 @@ impl Mempool {
     pub(crate) fn populate_mempool_entries(&self, transaction: &mut MutableTransaction) -> Result<(), PopulateError> {
         for (i, input) in transaction.tx.inputs.iter().enumerate() {
             if let Some(parent) = self.transaction_pool.get(&input.previous_outpoint.transaction_id) {
+                let output =
+                    parent.mtx.tx.outputs.get(input.previous_outpoint.index as usize).ok_or(PopulateError::ImpossibleOutpoint)?;
                 // The parent has its input entries, so the entry is marked as the UTXO set will mark it
-                let entry = parent
-                    .mtx
-                    .as_verifiable()
-                    .output_utxo_entry(input.previous_outpoint.index as usize, UNACCEPTED_DAA_SCORE)
-                    .ok_or(PopulateError::ImpossibleOutpoint)?;
-                transaction.entries[i] = Some(entry);
+                let is_static_address = parent.mtx.as_verifiable().is_static_address_output(input.previous_outpoint.index as usize);
+                let entry = UtxoEntry::new(
+                    output.value,
+                    output.script_public_key.clone(),
+                    UNACCEPTED_DAA_SCORE,
+                    false,
+                    output.covenant.map(|x| x.covenant_id),
+                );
+                transaction.entries[i] = Some(entry.with_static_address(is_static_address));
             }
         }
 

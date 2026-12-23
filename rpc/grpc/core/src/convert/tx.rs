@@ -108,6 +108,7 @@ from!(item: &kaspa_rpc_core::RpcUtxoEntry, protowire::RpcUtxoEntry, {
         verbose_data: None,
         covenant_id: item.covenant_id.map(|x| x.to_string()).unwrap_or_default(),
         is_static_address: item.is_static_address,
+
     }
 });
 

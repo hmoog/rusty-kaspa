@@ -191,7 +191,7 @@ impl<'de> Deserialize<'de> for UtxoEntry {
                 let script_public_key: ScriptPublicKey = seq.next_element()?.ok_or_else(|| DeError::invalid_length(1, &self))?;
                 let block_daa_score: u64 = seq.next_element()?.ok_or_else(|| DeError::invalid_length(2, &self))?;
                 let is_coinbase: bool = seq.next_element()?.ok_or_else(|| DeError::invalid_length(3, &self))?;
-                // Pre-Toccata entries have no trailing tag; the
+                // Pre-Toccata entries have no trailing Option tag; the
                 // bincode reader hits EOF here and we treat that as None.
                 let CovenantIdTag { covenant_id, is_static_address } = match seq.next_element::<CovenantIdTag>() {
                     Ok(Some(value)) => value,

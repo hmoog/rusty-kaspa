@@ -213,7 +213,7 @@ mod tests {
                 Some(Hash::from_bytes([0x5a; 32])),
             ),
         );
-        let diff = Arc::new(UtxoDiff::new(add, Default::default()));
+        let diff = Arc::new(UtxoDiff { add: add.into(), remove: Default::default() });
 
         store.insert(hash, Arc::clone(&diff)).unwrap();
 

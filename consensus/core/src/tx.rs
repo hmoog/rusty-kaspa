@@ -192,20 +192,6 @@ impl TransactionOutput {
     pub fn with_covenant(value: u64, script_public_key: ScriptPublicKey, covenant: Option<CovenantBinding>) -> Self {
         Self { value, script_public_key, covenant }
     }
-
-    /// Returns the UTXO entry the output leaves once its transaction is accepted at `block_daa_score`.
-    ///
-    /// Whether its covenant id is a static address depends on the inputs of the transaction and is given.
-    pub fn utxo_entry(&self, block_daa_score: u64, is_coinbase: bool, is_static_address: bool) -> UtxoEntry {
-        UtxoEntry::new(
-            self.value,
-            self.script_public_key.clone(),
-            block_daa_score,
-            is_coinbase,
-            self.covenant.map(|binding| binding.covenant_id),
-        )
-        .with_static_address(is_static_address)
-    }
 }
 
 /// Binds a transaction output to the covenant and input authorizing its creation.
@@ -587,31 +573,13 @@ pub trait VerifiableTransaction {
 
     fn utxo(&self, index: usize) -> Option<&UtxoEntry>;
 
-    /// Returns the UTXO entries the outputs leave once the transaction is accepted at `block_daa_score`.
-    fn output_utxo_entries(&self, block_daa_score: u64) -> impl Iterator<Item = (TransactionOutpoint, UtxoEntry)>
-    where
-        Self: Sized,
-    {
-        let id = self.id();
-        (0..self.outputs().len()).filter_map(move |index| {
-            Some((TransactionOutpoint::new(id, index as u32), self.output_utxo_entry(index, block_daa_score)?))
-        })
-    }
-
-    /// Returns the UTXO entry the output at `index` leaves once the transaction is accepted at `block_daa_score`.
-    ///
-    /// The covenant id of the output is a static address if the output claims it, or if it continues one that its
-    /// authorizing input carries.
-    fn output_utxo_entry(&self, index: usize, block_daa_score: u64) -> Option<UtxoEntry>
-    where
-        Self: Sized,
-    {
-        let output = self.outputs().get(index)?;
-        let is_static_address = output.covenant.is_some_and(|binding| {
+    /// Returns whether the covenant id of the output at `index` is a static address: the output claims it, or
+    /// continues one that its authorizing input carries.
+    fn is_static_address_output(&self, index: usize) -> bool {
+        self.outputs().get(index).and_then(|output| output.covenant).is_some_and(|binding| {
             let authorizing_entry = self.utxo(binding.authorizing_input as usize);
             binding.is_claim() || authorizing_entry.is_some_and(|entry| entry.static_address() == Some(binding.covenant_id))
-        });
-        Some(output.utxo_entry(block_daa_score, self.is_coinbase(), is_static_address))
+        })
     }
 
     fn payload_digest(&self) -> Hash {
@@ -1292,7 +1260,7 @@ version = 1
 
     /// The entry of an output is marked if the output claims a static address or continues one.
     #[test]
-    fn test_output_utxo_entries_mark_static_addresses() {
+    fn test_static_address_outputs() {
         use crate::constants::TX_VERSION_STATIC_ADDRESSES;
 
         let [carried, parent, key] = [1, 2, 3].map(Hash::from_u64_word);
@@ -1321,15 +1289,10 @@ version = 1
         ];
         let tx = PopulatedTransaction::new(&tx, entries);
 
-        let marks: Vec<_> =
-            tx.output_utxo_entries(7).map(|(outpoint, entry)| (outpoint.index, entry.covenant_id, entry.is_static_address)).collect();
-        assert_eq!(marks, vec![(0, Some(carried), true), (1, Some(claimed), true), (2, Some(parent), false), (3, None, false)]);
-
-        // A single output leaves the same entry
-        for (outpoint, entry) in tx.output_utxo_entries(7) {
-            assert_eq!(tx.output_utxo_entry(outpoint.index as usize, 7), Some(entry));
-        }
-        assert_eq!(tx.output_utxo_entry(4, 7), None);
+        // The output that continues the carried address, the claim, the output that continues the ordinary
+        // covenant id, the output without a binding, and an index past the outputs
+        assert_eq!(tx.outputs()[1].covenant.unwrap().covenant_id, claimed);
+        assert_eq!([0, 1, 2, 3, 4].map(|index| tx.is_static_address_output(index)), [true, true, false, false, false]);
     }
 
     #[test]

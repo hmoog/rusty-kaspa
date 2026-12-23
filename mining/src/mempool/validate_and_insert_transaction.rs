@@ -12,7 +12,7 @@ use crate::mempool::{
 use kaspa_consensus_core::{
     api::ConsensusApi,
     constants::UNACCEPTED_DAA_SCORE,
-    tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, VerifiableTransaction},
+    tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, UtxoEntry, VerifiableTransaction},
 };
 use kaspa_core::{debug, info};
 
@@ -188,20 +188,20 @@ impl Mempool {
                             // A transaction the pool holds has its input entries, so the entry is marked as the UTXO
                             // set will mark it. Any other transaction comes from a block: its output claims the id, or
                             // continues a covenant id the virtual UTXO set knows as a static address.
-                            let entry = match self.transaction_pool.get(&transaction_id) {
-                                Some(parent) => parent
-                                    .mtx
-                                    .as_verifiable()
-                                    .output_utxo_entry(outpoint.index as usize, UNACCEPTED_DAA_SCORE)
-                                    .expect("the transaction has this output"),
-                                None => {
-                                    let is_static_address = output.covenant.is_some_and(|binding| {
-                                        binding.is_claim()
-                                            || consensus.get_virtual_static_address_outpoint(binding.covenant_id).is_some()
-                                    });
-                                    output.utxo_entry(UNACCEPTED_DAA_SCORE, false, is_static_address)
-                                }
+                            let is_static_address = match self.transaction_pool.get(&transaction_id) {
+                                Some(parent) => parent.mtx.as_verifiable().is_static_address_output(outpoint.index as usize),
+                                None => output.covenant.is_some_and(|binding| {
+                                    binding.is_claim() || consensus.get_virtual_static_address_outpoint(binding.covenant_id).is_some()
+                                }),
                             };
+                            let entry = UtxoEntry::new(
+                                output.value,
+                                output.script_public_key.clone(),
+                                UNACCEPTED_DAA_SCORE,
+                                false,
+                                output.covenant.map(|x| x.covenant_id),
+                            )
+                            .with_static_address(is_static_address);
                             orphan.mtx.entries[i] = Some(entry);
                             if orphan.mtx.is_verifiable() {
                                 orphan_id = Some(orphan.id());

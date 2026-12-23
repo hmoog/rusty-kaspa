@@ -227,7 +227,19 @@ impl UtxoDiff {
             self.remove_entry(&input.previous_outpoint, entry)?;
         }
 
-        for (outpoint, entry) in transaction.output_utxo_entries(block_daa_score) {
+        let is_coinbase = transaction.is_coinbase();
+        let tx_id = transaction.id();
+
+        for (i, output) in transaction.outputs().iter().enumerate() {
+            let outpoint = TransactionOutpoint::new(tx_id, i as u32);
+            let entry = UtxoEntry::new(
+                output.value,
+                output.script_public_key.clone(),
+                block_daa_score,
+                is_coinbase,
+                output.covenant.map(|x| x.covenant_id),
+            )
+            .with_static_address(transaction.is_static_address_output(i));
             self.add_entry(outpoint, entry)?;
         }
         Ok(())
