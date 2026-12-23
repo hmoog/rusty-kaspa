@@ -216,14 +216,13 @@ impl From<UtxoEntry> for CompactUtxoEntry {
 /// Human-readable formats (JSON, YAML, TOML) retain field labels on the wire,
 /// so an absent `covenant_id` is naturally handled by `#[serde(default)]`.
 /// The EOF-tolerance trick the bincode path uses below is unnecessary here.
-/// An entry whose covenant id is not a static address has no `is_static_address` field.
 #[derive(Serialize, Deserialize)]
 struct CompactUtxoEntryHumanReadable {
     amount: u64,
     is_coinbase: bool,
     #[serde(default)]
     covenant_id: Option<Hash>,
-    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    #[serde(default)]
     is_static_address: bool,
 }
 
@@ -409,7 +408,11 @@ mod tests {
         let json = serde_json::to_value(marked).unwrap();
         assert_eq!(json["is_static_address"], true);
         assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), marked);
-        assert!(serde_json::to_value(ordinary).unwrap().get("is_static_address").is_none());
+
+        // An entry that was written before the field existed has no static address
+        let mut json = serde_json::to_value(ordinary).unwrap();
+        json.as_object_mut().unwrap().remove("is_static_address").unwrap();
+        assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), ordinary);
     }
 
     #[test]

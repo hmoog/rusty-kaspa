@@ -126,9 +126,7 @@ impl UtxoEntry {
         if let Some(covenant_id) = self.covenant_id {
             obj.set("covenantId", &covenant_id.to_string().into())?;
         }
-        if self.is_static_address {
-            obj.set("isStaticAddress", &self.is_static_address.into())?;
-        }
+        obj.set("isStaticAddress", &self.is_static_address.into())?;
 
         Ok(obj)
     }

@@ -33,7 +33,7 @@ pub struct SerializableUtxoEntry {
     pub block_daa_score: String,
     pub is_coinbase: bool,
     pub covenant_id: Option<Hash>,
-    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    #[serde(default)]
     pub is_static_address: bool,
 }
 
@@ -209,7 +209,6 @@ impl TryFrom<&TransactionInput> for SerializableTransactionInput {
 pub struct SerializableCovenantBinding {
     authorizing_input: u16,
     covenant_id: Hash,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     address_key: Option<Hash>,
 }
 

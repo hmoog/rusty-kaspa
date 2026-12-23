@@ -78,8 +78,7 @@ struct UtxoEntryHumanReadable {
     is_static_address: bool,
 }
 
-/// Borrowing counterpart of [`UtxoEntryHumanReadable`] for serialization. An entry whose covenant id is
-/// not a static address has no `isStaticAddress` field.
+/// Borrowing counterpart of [`UtxoEntryHumanReadable`] for serialization.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UtxoEntryHumanReadableRef<'a> {
@@ -88,7 +87,6 @@ struct UtxoEntryHumanReadableRef<'a> {
     block_daa_score: u64,
     is_coinbase: bool,
     covenant_id: &'a Option<Hash>,
-    #[serde(skip_serializing_if = "core::ops::Not::not")]
     is_static_address: bool,
 }
 
@@ -358,6 +356,10 @@ mod tests {
         let json = serde_json::to_value(&marked).unwrap();
         assert_eq!(json["isStaticAddress"], true);
         assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), marked);
-        assert!(serde_json::to_value(&ordinary).unwrap().get("isStaticAddress").is_none());
+
+        // An entry that was written before the field existed has no static address
+        let mut json = serde_json::to_value(&ordinary).unwrap();
+        json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
+        assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), ordinary);
     }
 }
