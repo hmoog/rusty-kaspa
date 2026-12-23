@@ -106,6 +106,7 @@ impl VirtualStateProcessor {
                         entries.push(self.resolve_missing_outpoint(
                             &input.previous_outpoint,
                             &mergeset_meta_data.acceptance_data,
+                            mergeset_meta_data.accepting_block_hash,
                             mergeset_meta_data.accepting_daa_score,
                         )?);
                     }
@@ -134,6 +135,7 @@ impl VirtualStateProcessor {
         &self,
         outpoint: &TransactionOutpoint,
         acceptance_data: &AcceptanceData,
+        accepting_block: Hash,
         accepting_block_daa_score: u64,
     ) -> UtxoInquirerResult<UtxoEntry> {
         // This handles this rare scenario:
@@ -151,7 +153,44 @@ impl VirtualStateProcessor {
             other_tx.is_coinbase(),
             output.covenant.map(|x| x.covenant_id),
         );
-        Ok(utxo_entry)
+        self.mark_static_address(utxo_entry, outpoint, accepting_block)
+    }
+
+    /// Marks the rebuilt entry of an output that was created and spent in the mergeset of `accepting_block`, if the
+    /// output carried its covenant id as a static address: it claimed it, or continued one that its authorizing
+    /// input carried.
+    fn mark_static_address(
+        &self,
+        entry: UtxoEntry,
+        outpoint: &TransactionOutpoint,
+        accepting_block: Hash,
+    ) -> UtxoInquirerResult<UtxoEntry> {
+        let Some(covenant_id) = entry.covenant_id else { return Ok(entry) };
+        let acceptance_data = self
+            .acceptance_data_store
+            .get(accepting_block)
+            .map_err(|_| UtxoInquirerError::MissingAcceptanceDataForChainBlock(accepting_block))?;
+        let utxo_diff = self
+            .utxo_diffs_store
+            .get(accepting_block)
+            .map_err(|_| UtxoInquirerError::MissingUtxoDiffForChainBlock(accepting_block))?;
+
+        // Follow the covenant id back through the outputs of the mergeset, to its claim or to an entry the chain block spent
+        let mut outpoint = *outpoint;
+        let is_static_address = loop {
+            let tx = &self.find_txs_from_acceptance_data(Some(vec![outpoint.transaction_id]), &acceptance_data)?[0];
+            let binding = tx.outputs.get(outpoint.index as usize).and_then(|output| output.covenant);
+            let Some(binding) = binding.filter(|binding| binding.covenant_id == covenant_id) else { break false };
+            if binding.is_claim() {
+                break true;
+            }
+            let Some(input) = tx.inputs.get(binding.authorizing_input as usize) else { break false };
+            if let Some(spent_entry) = utxo_diff.removed().get(&input.previous_outpoint) {
+                break spent_entry.static_address() == Some(covenant_id);
+            }
+            outpoint = input.previous_outpoint;
+        };
+        Ok(entry.with_static_address(is_static_address))
     }
 
     pub fn get_populated_transactions_by_block_acceptance_data(
@@ -195,7 +234,7 @@ impl VirtualStateProcessor {
                         None
                     }
                 }) {
-                    Some(utxo)
+                    Some(self.mark_static_address(utxo, &input.previous_outpoint, accepting_block)?)
                 } else {
                     // When trying to resolve the missing outpoint, the transaction data we need is going to come from the acceptance
                     // data of some other block that was merged by this chain block. We cannot use "acceptance_data_for_this_block" as that
@@ -207,7 +246,12 @@ impl VirtualStateProcessor {
                         .acceptance_data_store
                         .get(accepting_block)
                         .map_err(|_| UtxoInquirerError::MissingAcceptanceDataForChainBlock(accepting_block))?;
-                    Some(self.resolve_missing_outpoint(&input.previous_outpoint, &full_acceptance_data, accepting_daa_score)?)
+                    Some(self.resolve_missing_outpoint(
+                        &input.previous_outpoint,
+                        &full_acceptance_data,
+                        accepting_block,
+                        accepting_daa_score,
+                    )?)
                 };
 
                 entries.push(filled_utxo.ok_or(UtxoInquirerError::MissingUtxoEntryForOutpoint(input.previous_outpoint))?);
@@ -261,9 +305,14 @@ impl VirtualStateProcessor {
                         None
                     }
                 }) {
-                    Some(utxo)
+                    Some(self.mark_static_address(utxo, &input.previous_outpoint, accepting_block)?)
                 } else {
-                    Some(self.resolve_missing_outpoint(&input.previous_outpoint, &acceptance_data, accepting_daa_score)?)
+                    Some(self.resolve_missing_outpoint(
+                        &input.previous_outpoint,
+                        &acceptance_data,
+                        accepting_block,
+                        accepting_daa_score,
+                    )?)
                 };
 
                 entries.push(filled_utxo.ok_or(UtxoInquirerError::MissingUtxoEntryForOutpoint(input.previous_outpoint))?);
