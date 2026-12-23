@@ -279,6 +279,19 @@ mod tests {
     }
 
     #[test]
+    fn test_utxo_entry_static_address_roundtrip() {
+        let entry =
+            UtxoEntry::new(1000, ScriptPublicKey::default(), 5, false, Some(Hash::from_bytes([7; 32]))).with_static_address(true);
+        let message: protowire::UtxoEntry = (&entry).into();
+        assert!(message.is_static_address);
+        assert_eq!(UtxoEntry::try_from(message.clone()).unwrap(), entry);
+
+        // Only a covenant id is a static address
+        let malformed = protowire::UtxoEntry { covenant_id: None, ..message };
+        assert!(!UtxoEntry::try_from(malformed).unwrap().is_static_address);
+    }
+
+    #[test]
     fn test_transaction_message_compute_budget_roundtrip() {
         let tx = Transaction::new(
             1,

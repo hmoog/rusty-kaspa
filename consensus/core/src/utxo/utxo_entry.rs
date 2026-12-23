@@ -44,9 +44,10 @@ impl UtxoEntry {
         Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address: false }
     }
 
-    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id.
+    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id. An entry
+    /// without a covenant id is not marked.
     pub fn with_static_address(mut self, is_static_address: bool) -> Self {
-        self.is_static_address = is_static_address;
+        self.is_static_address = is_static_address && self.covenant_id.is_some();
         self
     }
 
@@ -332,6 +333,8 @@ mod tests {
         let marked = ordinary.clone().with_static_address(true);
         assert_eq!(marked.static_address(), Some(Hash::from_bytes([0x5a; 32])));
         assert_eq!(ordinary.static_address(), None);
+        // Without a covenant id there is nothing to mark
+        assert!(!shared_expected(None).with_static_address(true).is_static_address);
 
         let mut expected = bytes_from_hex(POST_TOCCATA_SOME_HEX);
         let tag = expected.len() - 33;
