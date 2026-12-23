@@ -187,7 +187,9 @@ impl Mempool {
                         if orphan.mtx.entries[i].is_none() {
                             // A transaction the pool holds has its input entries, so the entry is marked as the UTXO
                             // set will mark it. Any other transaction comes from a block: its output claims the id, or
-                            // continues a covenant id the virtual UTXO set knows as a static address.
+                            // continues a covenant id the virtual UTXO set knows as a static address. The set knows a
+                            // static address for as long as an output carries it, which this output or the input it
+                            // continues does while the orphan can still become valid.
                             let is_static_address = match self.transaction_pool.get(&transaction_id) {
                                 Some(parent) => parent.mtx.as_verifiable().is_static_address_output(outpoint.index as usize),
                                 None => output.covenant.is_some_and(|binding| {

@@ -72,3 +72,19 @@ fn write_utxo(writer: &mut impl HasherBase, entry: &UtxoEntry, outpoint: &Transa
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tx::ScriptPublicKey;
+    use kaspa_hashes::Hash;
+
+    /// The UTXO commitment tells an entry whose covenant id is a static address from one with an ordinary covenant id
+    #[test]
+    fn test_static_address_is_committed() {
+        let outpoint = TransactionOutpoint::new(Hash::from_u64_word(1), 0);
+        let ordinary = UtxoEntry::new(10, ScriptPublicKey::default(), 5, false, Some(Hash::from_u64_word(2)));
+        let marked = ordinary.clone().with_static_address(true);
+        assert_ne!(MuHash::from_utxo(&outpoint, &ordinary).finalize(), MuHash::from_utxo(&outpoint, &marked).finalize());
+    }
+}
