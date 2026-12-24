@@ -3151,7 +3151,7 @@ async fn static_address_test() {
                 bound(address_amount / 2 - fee, CovenantBinding::new(0, address)),
             ],
         );
-        assert_eq!(result, Err(TxRuleError::CovenantsError(CovenantsError::StaticAddressDuplicated(address, 2))));
+        assert_eq!(result, Err(TxRuleError::CovenantsError(CovenantsError::MultipleStaticAddressSuccessors(address, 2))));
     }
 
     // A version 1 transaction passes the address to one output, which the index follows, and the address stays claimed

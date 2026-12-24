@@ -196,10 +196,10 @@ impl CovenantsContext {
 
         // A static address passes to at most one of the outputs that continue it.
         for (_, entry) in tx.populated_inputs() {
-            if let Some(covenant_id) = entry.static_address() {
-                let successors = ctx.num_covenant_outputs(covenant_id);
+            if let Some(static_address) = entry.static_address() {
+                let successors = ctx.num_covenant_outputs(static_address);
                 if successors > 1 {
-                    return Err(CovenantsError::StaticAddressDuplicated(covenant_id, successors));
+                    return Err(CovenantsError::MultipleStaticAddressSuccessors(static_address, successors));
                 }
             }
         }
@@ -607,7 +607,7 @@ mod tests {
         let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], vec![CovenantBinding::new(0, covenant_id); 2]);
         assert!(CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos.clone())).is_ok());
         let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, marked(utxos)));
-        assert_eq!(result, Err(CovenantsError::StaticAddressDuplicated(covenant_id, 2)));
+        assert_eq!(result, Err(CovenantsError::MultipleStaticAddressSuccessors(covenant_id, 2)));
     }
 
     #[test]

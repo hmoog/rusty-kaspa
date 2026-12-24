@@ -58,8 +58,8 @@ impl DoubleSpend {
         Self { contested: Contested::Outpoint(outpoint), owner_id }
     }
 
-    pub fn claim(covenant_id: Hash, owner_id: TransactionId) -> Self {
-        Self { contested: Contested::StaticAddress(covenant_id), owner_id }
+    pub fn claim(static_address: Hash, owner_id: TransactionId) -> Self {
+        Self { contested: Contested::StaticAddress(static_address), owner_id }
     }
 }
 
@@ -73,7 +73,7 @@ impl From<&DoubleSpend> for RuleError {
     fn from(value: &DoubleSpend) -> Self {
         match value.contested {
             Contested::Outpoint(outpoint) => RuleError::RejectDoubleSpendInMempool(outpoint, value.owner_id),
-            Contested::StaticAddress(covenant_id) => RuleError::RejectDoubleClaimInMempool(covenant_id, value.owner_id),
+            Contested::StaticAddress(static_address) => RuleError::RejectDoubleClaimInMempool(static_address, value.owner_id),
         }
     }
 }

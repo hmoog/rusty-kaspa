@@ -176,9 +176,9 @@ impl ConsensusApi for ConsensusMock {
         0
     }
 
-    fn resolve_static_address(&self, covenant_id: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
+    fn resolve_static_address(&self, static_address: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
         let utxos = self.utxos.read();
-        let outpoint = utxos.resolve_static_address(&covenant_id)?;
+        let outpoint = utxos.resolve_static_address(&static_address)?;
         Some((outpoint, utxos.get(&outpoint)?.clone()))
     }
 

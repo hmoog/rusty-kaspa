@@ -133,7 +133,7 @@ impl DbUtxoSetStore {
     /// an address that passes from one output to the next ends at the next.
     fn write_static_addresses_diff(&self, mut writer: impl DbWriter, utxo_diff: &impl ImmutableUtxoDiff) -> Result<(), StoreError> {
         let Some(index) = &self.static_addresses else { return Ok(()) };
-        index.delete_many(&mut writer, &mut utxo_diff.removed().static_addresses().map(|(covenant_id, _)| covenant_id))?;
+        index.delete_many(&mut writer, &mut utxo_diff.removed().static_addresses().map(|(static_address, _)| static_address))?;
         index.write_many(&mut writer, &mut utxo_diff.added().static_addresses())?;
         Ok(())
     }
@@ -184,9 +184,9 @@ impl UtxoView for DbUtxoSetStore {
         UtxoSetStoreReader::get(self, outpoint).map(|v| v.as_ref().clone()).optional().unwrap()
     }
 
-    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+    fn resolve_static_address(&self, static_address: &Hash) -> Option<TransactionOutpoint> {
         let index = self.static_addresses.as_ref().expect("the store indexes its set by static address");
-        index.read(*covenant_id).optional().unwrap()
+        index.read(*static_address).optional().unwrap()
     }
 }
 

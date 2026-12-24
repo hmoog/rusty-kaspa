@@ -30,8 +30,8 @@ impl UtxoCollection {
         if let Some(replaced) = &replaced {
             self.forget_static_address(&outpoint, replaced);
         }
-        if let Some(covenant_id) = static_address {
-            self.static_addresses.insert(covenant_id, outpoint);
+        if let Some(static_address) = static_address {
+            self.static_addresses.insert(static_address, outpoint);
         }
         replaced
     }
@@ -60,15 +60,15 @@ impl UtxoCollection {
 
     /// Returns the static addresses the entries carry, each with the outpoint of its entry.
     pub fn static_addresses(&self) -> impl ExactSizeIterator<Item = (Hash, TransactionOutpoint)> + Clone + '_ {
-        self.static_addresses.iter().map(|(covenant_id, outpoint)| (*covenant_id, *outpoint))
+        self.static_addresses.iter().map(|(static_address, outpoint)| (*static_address, *outpoint))
     }
 
     /// Forgets the static address of an entry that left the collection, unless another entry carries it by now.
     fn forget_static_address(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) {
-        if let Some(covenant_id) = entry.static_address()
-            && self.static_addresses.get(&covenant_id) == Some(outpoint)
+        if let Some(static_address) = entry.static_address()
+            && self.static_addresses.get(&static_address) == Some(outpoint)
         {
-            self.static_addresses.remove(&covenant_id);
+            self.static_addresses.remove(&static_address);
         }
     }
 }
@@ -85,7 +85,7 @@ impl From<HashMap<TransactionOutpoint, UtxoEntry>> for UtxoCollection {
     fn from(entries: HashMap<TransactionOutpoint, UtxoEntry>) -> Self {
         let static_addresses = entries
             .iter()
-            .filter_map(|(outpoint, entry)| entry.static_address().map(|covenant_id| (covenant_id, *outpoint)))
+            .filter_map(|(outpoint, entry)| entry.static_address().map(|static_address| (static_address, *outpoint)))
             .collect();
         Self { entries, static_addresses }
     }
@@ -152,8 +152,8 @@ impl UtxoView for UtxoCollection {
         self.get(outpoint).cloned()
     }
 
-    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        self.static_addresses.get(covenant_id).copied()
+    fn resolve_static_address(&self, static_address: &Hash) -> Option<TransactionOutpoint> {
+        self.static_addresses.get(static_address).copied()
     }
 }
 

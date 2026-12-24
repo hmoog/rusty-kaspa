@@ -136,9 +136,9 @@ impl BlockBodyProcessor {
 
     fn check_block_double_claims(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
         let mut existing = HashSet::new();
-        for covenant_id in block.transactions.iter().flat_map(|tx| tx.claimed_static_addresses()) {
-            if !existing.insert(covenant_id) {
-                return Err(RuleError::DoubleClaimInSameBlock(covenant_id));
+        for static_address in block.transactions.iter().flat_map(|tx| tx.claimed_static_addresses()) {
+            if !existing.insert(static_address) {
+                return Err(RuleError::DoubleClaimInSameBlock(static_address));
             }
         }
         Ok(())

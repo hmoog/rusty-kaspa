@@ -388,7 +388,7 @@ impl<'de> Visitor<'de> for TransactionVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        // `inputs` / `outputs` depend on `version` to pick the right V0/V1 shape, but
+        // `inputs` / `outputs` depend on `version` to pick the right shape, but
         // human-readable formats do not promise field order. Both are therefore decoded
         // through version-agnostic shapes and narrowed after the loop once the version
         // is known, so acceptance is identical whichever order the fields arrive in.

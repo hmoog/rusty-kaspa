@@ -167,5 +167,5 @@ pub enum CovenantsError {
     #[error("output #{0} claims the static address {1}, which an earlier output already claims")]
     DuplicateStaticAddressClaim(usize, Hash),
     #[error("{1} outputs continue the static address {0}, which at most one output may carry")]
-    StaticAddressDuplicated(Hash, usize),
+    MultipleStaticAddressSuccessors(Hash, usize),
 }

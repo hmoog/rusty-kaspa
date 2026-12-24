@@ -59,7 +59,7 @@ impl TransactionValidator {
         // but rather a mempool Replace by Fee validation rule. It is placed here purposely for avoiding unneeded script checks.
         Self::check_feerate_threshold(fee, mass_and_feerate_threshold)?;
         let covenants_ctx = self.check_covenant_info(tx, block_daa_score)?;
-        Self::check_covenant_claims(tx, utxo_view)?;
+        Self::check_static_address_claims(tx, utxo_view)?;
 
         match flags {
             TxValidationFlags::Full | TxValidationFlags::SkipMassCheck => {
@@ -182,9 +182,9 @@ impl TransactionValidator {
     }
 
     /// Checks that no unspent output of the UTXO view carries a static address the transaction claims.
-    fn check_covenant_claims(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
-        match tx.tx().claimed_static_addresses().find(|covenant_id| utxo_view.resolve_static_address(covenant_id).is_some()) {
-            Some(covenant_id) => Err(TxRuleError::StaticAddressAlreadyClaimed(covenant_id)),
+    fn check_static_address_claims(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
+        match tx.tx().claimed_static_addresses().find(|static_address| utxo_view.resolve_static_address(static_address).is_some()) {
+            Some(static_address) => Err(TxRuleError::StaticAddressAlreadyClaimed(static_address)),
             None => Ok(()),
         }
     }

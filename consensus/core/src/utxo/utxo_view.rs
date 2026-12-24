@@ -7,7 +7,7 @@ pub trait UtxoView {
     fn get(&self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry>;
 
     /// Returns the outpoint of the unspent output that carries the static address, if there is one.
-    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint>;
+    fn resolve_static_address(&self, static_address: &Hash) -> Option<TransactionOutpoint>;
 }
 
 /// Composes a UTXO view from a base UTXO view and a UTXO diff
@@ -37,13 +37,13 @@ impl<V: UtxoView, D: ImmutableUtxoDiff> UtxoView for ComposedUtxoView<V, D> {
         self.base.get(outpoint)
     }
 
-    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+    fn resolve_static_address(&self, static_address: &Hash) -> Option<TransactionOutpoint> {
         // First check diff added entries, which are indexed by static address
-        if let Some(outpoint) = self.diff.added().resolve_static_address(covenant_id) {
+        if let Some(outpoint) = self.diff.added().resolve_static_address(static_address) {
             return Some(outpoint);
         }
         // Fallback to base view, whose output is considered removed if the diff removes it
-        self.base.resolve_static_address(covenant_id).filter(|outpoint| !self.diff.removed().contains_key(outpoint))
+        self.base.resolve_static_address(static_address).filter(|outpoint| !self.diff.removed().contains_key(outpoint))
     }
 }
 
@@ -52,8 +52,8 @@ impl<T: UtxoView> UtxoView for &T {
         (*self).get(outpoint)
     }
 
-    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        (*self).resolve_static_address(covenant_id)
+    fn resolve_static_address(&self, static_address: &Hash) -> Option<TransactionOutpoint> {
+        (*self).resolve_static_address(static_address)
     }
 }
 

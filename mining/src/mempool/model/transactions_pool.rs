@@ -307,8 +307,8 @@ impl TransactionsPool {
         self.spenders.get_outpoint_owner_id(outpoint)
     }
 
-    pub(crate) fn get_claim_owner_id(&self, covenant_id: &Hash) -> Option<&TransactionId> {
-        self.spenders.get_claim_owner_id(covenant_id)
+    pub(crate) fn get_claim_owner_id(&self, static_address: &Hash) -> Option<&TransactionId> {
+        self.spenders.get_claim_owner_id(static_address)
     }
 
     /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends,

@@ -26,8 +26,8 @@ impl MempoolOutpointSpenders {
         for input in transaction.tx.inputs.iter() {
             self.outpoint_owner_id.insert(input.previous_outpoint, transaction_id);
         }
-        for covenant_id in transaction.tx.claimed_static_addresses() {
-            self.claim_owner_id.insert(covenant_id, transaction_id);
+        for static_address in transaction.tx.claimed_static_addresses() {
+            self.claim_owner_id.insert(static_address, transaction_id);
         }
     }
 
@@ -35,8 +35,8 @@ impl MempoolOutpointSpenders {
         for input in transaction.tx.inputs.iter() {
             self.outpoint_owner_id.remove(&input.previous_outpoint);
         }
-        for covenant_id in transaction.tx.claimed_static_addresses() {
-            self.claim_owner_id.remove(&covenant_id);
+        for static_address in transaction.tx.claimed_static_addresses() {
+            self.claim_owner_id.remove(&static_address);
         }
     }
 
@@ -44,8 +44,8 @@ impl MempoolOutpointSpenders {
         self.outpoint_owner_id.get(outpoint)
     }
 
-    pub(crate) fn get_claim_owner_id(&self, covenant_id: &Hash) -> Option<&TransactionId> {
-        self.claim_owner_id.get(covenant_id)
+    pub(crate) fn get_claim_owner_id(&self, static_address: &Hash) -> Option<&TransactionId> {
+        self.claim_owner_id.get(static_address)
     }
 
     /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends,
@@ -66,11 +66,11 @@ impl MempoolOutpointSpenders {
                 return Some(DoubleSpend::new(input.previous_outpoint, *existing_transaction_id));
             }
         }
-        for covenant_id in transaction.tx.claimed_static_addresses() {
-            if let Some(existing_transaction_id) = self.get_claim_owner_id(&covenant_id)
+        for static_address in transaction.tx.claimed_static_addresses() {
+            if let Some(existing_transaction_id) = self.get_claim_owner_id(&static_address)
                 && *existing_transaction_id != transaction_id
             {
-                return Some(DoubleSpend::claim(covenant_id, *existing_transaction_id));
+                return Some(DoubleSpend::claim(static_address, *existing_transaction_id));
             }
         }
         None
@@ -89,12 +89,12 @@ impl MempoolOutpointSpenders {
                 double_spends.push(DoubleSpend::new(input.previous_outpoint, *existing_transaction_id));
             }
         }
-        for covenant_id in transaction.tx.claimed_static_addresses() {
-            if let Some(existing_transaction_id) = self.get_claim_owner_id(&covenant_id)
+        for static_address in transaction.tx.claimed_static_addresses() {
+            if let Some(existing_transaction_id) = self.get_claim_owner_id(&static_address)
                 && *existing_transaction_id != transaction_id
                 && visited.insert(*existing_transaction_id)
             {
-                double_spends.push(DoubleSpend::claim(covenant_id, *existing_transaction_id));
+                double_spends.push(DoubleSpend::claim(static_address, *existing_transaction_id));
             }
         }
         double_spends
