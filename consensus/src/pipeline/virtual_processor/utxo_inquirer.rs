@@ -171,7 +171,8 @@ impl VirtualStateProcessor {
         accepting_block_daa_score: u64,
     ) -> UtxoInquirerResult<UtxoEntry> {
         let Some(binding) = tx.outputs[index].covenant else { return Ok(entry) };
-        let authorizing_entry = match tx.inputs.get(binding.authorizing_input as usize) {
+        // A claim carries its address whatever its authorizing input spent
+        let authorizing_entry = match tx.inputs.get(binding.authorizing_input as usize).filter(|_| !binding.is_claim()) {
             Some(input) => match utxo_diff.removed().get(&input.previous_outpoint) {
                 Some(spent_entry) => Some(spent_entry.clone()),
                 None => {
