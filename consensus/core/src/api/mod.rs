@@ -288,7 +288,7 @@ pub trait ConsensusApi: Send + Sync {
     }
 
     /// Returns the outpoint of the output in the virtual UTXO set that carries the static address.
-    fn get_virtual_static_address_outpoint(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
+    fn resolve_static_address(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
         unimplemented!()
     }
 

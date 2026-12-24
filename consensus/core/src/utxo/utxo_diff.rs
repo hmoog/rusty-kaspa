@@ -660,47 +660,47 @@ mod tests {
         let mut diff = UtxoDiff::default();
         diff.add_entry(outpoint(1), marked(1)).unwrap();
         diff.add_entry(outpoint(9), ordinary).unwrap();
-        assert_eq!(diff.added().static_address_outpoint(&covenant_id), Some(outpoint(1)));
-        assert_eq!(diff.removed().static_address_outpoint(&covenant_id), None);
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(diff.removed().resolve_static_address(&covenant_id), None);
 
         // and passes to the second one
         let mut step = UtxoDiff::default();
         step.remove_entry(&outpoint(1), &marked(1)).unwrap();
         step.add_entry(outpoint(2), marked(2)).unwrap();
-        assert_eq!(step.removed().static_address_outpoint(&covenant_id), Some(outpoint(1)));
-        assert_eq!(step.added().static_address_outpoint(&covenant_id), Some(outpoint(2)));
+        assert_eq!(step.removed().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(step.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
 
         diff.with_diff_in_place(&step).unwrap();
-        assert_eq!(diff.added().static_address_outpoint(&covenant_id), Some(outpoint(2)));
-        assert_eq!(diff.removed().static_address_outpoint(&covenant_id), None);
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
+        assert_eq!(diff.removed().resolve_static_address(&covenant_id), None);
         assert_eq!(diff.added().static_addresses().collect::<Vec<_>>(), vec![(covenant_id, outpoint(2))]);
 
         // A reversed diff finds on each side what the other side held
-        assert_eq!(step.as_reversed().added().static_address_outpoint(&covenant_id), Some(outpoint(1)));
-        assert_eq!(step.as_reversed().removed().static_address_outpoint(&covenant_id), Some(outpoint(2)));
+        assert_eq!(step.as_reversed().added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(step.as_reversed().removed().resolve_static_address(&covenant_id), Some(outpoint(2)));
         let reversed = step.clone().to_reversed();
-        assert_eq!(reversed.added().static_address_outpoint(&covenant_id), Some(outpoint(1)));
-        assert_eq!(reversed.removed().static_address_outpoint(&covenant_id), Some(outpoint(2)));
+        assert_eq!(reversed.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(reversed.removed().resolve_static_address(&covenant_id), Some(outpoint(2)));
 
         // Undoing the step returns the address to the first output
         diff.with_diff_in_place(&step.as_reversed()).unwrap();
-        assert_eq!(diff.added().static_address_outpoint(&covenant_id), Some(outpoint(1)));
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
 
         // A diff read from its bytes finds the addresses again
         let decoded: UtxoDiff = bincode::deserialize(&bincode::serialize(&step).unwrap()).unwrap();
         assert_eq!(decoded, step);
-        assert_eq!(decoded.added().static_address_outpoint(&covenant_id), Some(outpoint(2)));
+        assert_eq!(decoded.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
 
         // The diff between two states that carry the address at different outputs moves it
         let first = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(1), marked(1))]), UtxoCollection::default());
         let second = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(2), marked(2))]), UtxoCollection::default());
         let between = first.diff_from(&second).unwrap();
-        assert_eq!(between.removed().static_address_outpoint(&covenant_id), Some(outpoint(1)));
-        assert_eq!(between.added().static_address_outpoint(&covenant_id), Some(outpoint(2)));
+        assert_eq!(between.removed().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(between.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
 
         // Spending the output without a successor leaves no output that carries the address
         diff.remove_entry(&outpoint(1), &marked(1)).unwrap();
-        assert_eq!(diff.added().static_address_outpoint(&covenant_id), None);
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), None);
         assert_eq!(diff.added().static_addresses().count(), 0);
     }
 }

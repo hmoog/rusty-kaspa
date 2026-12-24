@@ -7,7 +7,7 @@ pub trait UtxoView {
     fn get(&self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry>;
 
     /// Returns the outpoint of the unspent output that carries the static address, if there is one.
-    fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint>;
+    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint>;
 }
 
 /// Composes a UTXO view from a base UTXO view and a UTXO diff
@@ -37,13 +37,13 @@ impl<V: UtxoView, D: ImmutableUtxoDiff> UtxoView for ComposedUtxoView<V, D> {
         self.base.get(outpoint)
     }
 
-    fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
         // First check diff added entries, which are indexed by static address
-        if let Some(outpoint) = self.diff.added().static_address_outpoint(covenant_id) {
+        if let Some(outpoint) = self.diff.added().resolve_static_address(covenant_id) {
             return Some(outpoint);
         }
         // Fallback to base view, whose output is considered removed if the diff removes it
-        self.base.static_address_outpoint(covenant_id).filter(|outpoint| !self.diff.removed().contains_key(outpoint))
+        self.base.resolve_static_address(covenant_id).filter(|outpoint| !self.diff.removed().contains_key(outpoint))
     }
 }
 
@@ -52,8 +52,8 @@ impl<T: UtxoView> UtxoView for &T {
         (*self).get(outpoint)
     }
 
-    fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        (*self).static_address_outpoint(covenant_id)
+    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+        (*self).resolve_static_address(covenant_id)
     }
 }
 
@@ -92,17 +92,17 @@ mod tests {
         );
 
         let view = base.compose(&diff);
-        assert_eq!(view.static_address_outpoint(&moved), Some(outpoint(4)));
-        assert_eq!(view.static_address_outpoint(&released), None);
-        assert_eq!(view.static_address_outpoint(&claimed), Some(outpoint(5)));
-        assert_eq!(view.static_address_outpoint(&untouched), Some(outpoint(3)));
-        assert_eq!(view.static_address_outpoint(&unknown), None);
+        assert_eq!(view.resolve_static_address(&moved), Some(outpoint(4)));
+        assert_eq!(view.resolve_static_address(&released), None);
+        assert_eq!(view.resolve_static_address(&claimed), Some(outpoint(5)));
+        assert_eq!(view.resolve_static_address(&untouched), Some(outpoint(3)));
+        assert_eq!(view.resolve_static_address(&unknown), None);
 
         // A second layer that reverses the first one finds what the base holds
         let view = view.compose(diff.as_reversed());
-        assert_eq!(view.static_address_outpoint(&moved), Some(outpoint(1)));
-        assert_eq!(view.static_address_outpoint(&released), Some(outpoint(2)));
-        assert_eq!(view.static_address_outpoint(&claimed), None);
-        assert_eq!(view.static_address_outpoint(&untouched), Some(outpoint(3)));
+        assert_eq!(view.resolve_static_address(&moved), Some(outpoint(1)));
+        assert_eq!(view.resolve_static_address(&released), Some(outpoint(2)));
+        assert_eq!(view.resolve_static_address(&claimed), None);
+        assert_eq!(view.resolve_static_address(&untouched), Some(outpoint(3)));
     }
 }

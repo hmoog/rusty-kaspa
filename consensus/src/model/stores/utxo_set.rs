@@ -184,7 +184,7 @@ impl UtxoView for DbUtxoSetStore {
         UtxoSetStoreReader::get(self, outpoint).map(|v| v.as_ref().clone()).optional().unwrap()
     }
 
-    fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
         let index = self.static_addresses.as_ref().expect("the store indexes its set by static address");
         index.read(*covenant_id).optional().unwrap()
     }

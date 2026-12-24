@@ -634,8 +634,7 @@ impl MiningManager {
                     && let Some(covenant_id) = entry.covenant_id
                     && !entry.is_static_address
                 {
-                    entry.is_static_address =
-                        consensus.get_virtual_static_address_outpoint(covenant_id) == Some(input.previous_outpoint);
+                    entry.is_static_address = consensus.resolve_static_address(covenant_id) == Some(input.previous_outpoint);
                 }
             }
         }

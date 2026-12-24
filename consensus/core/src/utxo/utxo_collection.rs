@@ -53,7 +53,7 @@ impl IndexedUtxoCollection {
     }
 
     /// Returns the outpoint of the entry that carries the static address.
-    pub fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+    pub fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
         self.static_addresses.get(covenant_id).copied()
     }
 
@@ -143,7 +143,7 @@ impl UtxoView for UtxoCollection {
         self.get(outpoint).cloned()
     }
 
-    fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+    fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
         // A plain collection is keyed by outpoint only, so the lookup visits its entries
         self.iter().find(|(_, entry)| entry.static_address() == Some(*covenant_id)).map(|(outpoint, _)| *outpoint)
     }

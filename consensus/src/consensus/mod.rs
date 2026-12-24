@@ -1082,8 +1082,8 @@ impl ConsensusApi for Consensus {
         iter.map(|item| item.unwrap()).collect()
     }
 
-    fn get_virtual_static_address_outpoint(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
-        self.virtual_stores.read().utxo_set.static_address_outpoint(&covenant_id)
+    fn resolve_static_address(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
+        self.virtual_stores.read().utxo_set.resolve_static_address(&covenant_id)
     }
 
     fn get_tips(&self) -> Vec<Hash> {
