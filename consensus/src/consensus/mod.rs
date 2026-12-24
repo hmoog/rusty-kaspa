@@ -1085,7 +1085,7 @@ impl ConsensusApi for Consensus {
     fn resolve_static_address(&self, static_address: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
         let virtual_read = self.virtual_stores.read();
         let outpoint = virtual_read.utxo_set.resolve_static_address(&static_address)?;
-        let entry = UtxoView::get(&virtual_read.utxo_set, &outpoint).expect("the index holds outpoints of the UTXO set");
+        let entry = UtxoView::get(&virtual_read.utxo_set, &outpoint)?;
         Some((outpoint, entry))
     }
 
