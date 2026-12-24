@@ -87,32 +87,34 @@ impl From<UtxoKey> for TransactionOutpoint {
     }
 }
 
-/// A UTXO set, together with an index of the outputs in it that carry a static address.
-///
-/// The index maps each such address to the outpoint of its output. Every write to the set updates it from the
-/// entries written, so it holds exactly what the set determines.
+/// A UTXO set. A store built [`with_static_addresses`](Self::with_static_addresses) also indexes the set by static
+/// address: the index maps each address to the outpoint of the output that carries it. Every write to the set
+/// updates the index from the entries written, so it holds exactly what the set determines.
 #[derive(Clone)]
 pub struct DbUtxoSetStore {
     db: Arc<DB>,
     prefix: Vec<u8>,
-    static_addresses_prefix: Vec<u8>,
     access: CachedDbAccess<UtxoKey, Arc<UtxoEntry>>,
-    static_addresses_access: CachedDbAccess<Hash, TransactionOutpoint>,
+    static_addresses: Option<CachedDbAccess<Hash, TransactionOutpoint>>,
 }
 
 impl DbUtxoSetStore {
-    pub fn new(db: Arc<DB>, cache_policy: CachePolicy, prefix: Vec<u8>, static_addresses_prefix: Vec<u8>) -> Self {
-        Self {
-            db: Arc::clone(&db),
-            access: CachedDbAccess::new(Arc::clone(&db), cache_policy, prefix.clone()),
-            static_addresses_access: CachedDbAccess::new(db, cache_policy, static_addresses_prefix.clone()),
-            prefix,
-            static_addresses_prefix,
-        }
+    pub fn new(db: Arc<DB>, cache_policy: CachePolicy, prefix: Vec<u8>) -> Self {
+        Self { db: Arc::clone(&db), access: CachedDbAccess::new(db, cache_policy, prefix.clone()), prefix, static_addresses: None }
+    }
+
+    /// Returns the store with an index of its set by static address, kept under `prefix`.
+    pub fn with_static_addresses(mut self, cache_policy: CachePolicy, prefix: Vec<u8>) -> Self {
+        self.static_addresses = Some(CachedDbAccess::new(Arc::clone(&self.db), cache_policy, prefix));
+        self
     }
 
     pub fn clone_with_new_cache(&self, cache_policy: CachePolicy) -> Self {
-        Self::new(Arc::clone(&self.db), cache_policy, self.prefix.clone(), self.static_addresses_prefix.clone())
+        let store = Self::new(Arc::clone(&self.db), cache_policy, self.prefix.clone());
+        match &self.static_addresses {
+            Some(index) => store.with_static_addresses(cache_policy, index.prefix().to_vec()),
+            None => store,
+        }
     }
 
     /// See comment at [`UtxoSetStore::write_diff`]
@@ -124,14 +126,15 @@ impl DbUtxoSetStore {
         Ok(())
     }
 
-    /// Moves each static address the diff touches to the output that carries it after the diff.
+    /// Moves each static address the diff touches to the output that carries it after the diff, if the store keeps
+    /// the index.
     ///
     /// The addresses of the removed outputs are deleted before the addresses of the added ones are written, so
     /// an address that passes from one output to the next ends at the next.
     fn write_static_addresses_diff(&self, mut writer: impl DbWriter, utxo_diff: &impl ImmutableUtxoDiff) -> Result<(), StoreError> {
-        self.static_addresses_access
-            .delete_many(&mut writer, &mut utxo_diff.removed().static_addresses().map(|(covenant_id, _)| covenant_id))?;
-        self.static_addresses_access.write_many(&mut writer, &mut utxo_diff.added().static_addresses())?;
+        let Some(index) = &self.static_addresses else { return Ok(()) };
+        index.delete_many(&mut writer, &mut utxo_diff.removed().static_addresses().map(|(covenant_id, _)| covenant_id))?;
+        index.write_many(&mut writer, &mut utxo_diff.added().static_addresses())?;
         Ok(())
     }
 
@@ -151,7 +154,10 @@ impl DbUtxoSetStore {
     /// Clear the store completely in DB and cache
     pub fn clear(&mut self) -> Result<(), StoreError> {
         self.access.delete_all(DirectDbWriter::new(&self.db))?;
-        self.static_addresses_access.delete_all(DirectDbWriter::new(&self.db))
+        if let Some(index) = &self.static_addresses {
+            index.delete_all(DirectDbWriter::new(&self.db))?;
+        }
+        Ok(())
     }
 
     /// Write directly from an iterator and do not cache any data. NOTE: this action also clears the cache
@@ -166,7 +172,9 @@ impl DbUtxoSetStore {
             (o.into(), e)
         });
         self.access.write_many_without_cache(&mut writer, &mut utxos)?;
-        self.static_addresses_access.write_many_without_cache(&mut writer, &mut static_addresses.into_iter())?;
+        if let Some(index) = &self.static_addresses {
+            index.write_many_without_cache(&mut writer, &mut static_addresses.into_iter())?;
+        }
         Ok(())
     }
 }
@@ -177,7 +185,8 @@ impl UtxoView for DbUtxoSetStore {
     }
 
     fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        self.static_addresses_access.read(*covenant_id).optional().unwrap()
+        let index = self.static_addresses.as_ref().expect("the store indexes its set by static address");
+        index.read(*covenant_id).optional().unwrap()
     }
 }
 
@@ -208,8 +217,9 @@ impl UtxoSetStore for DbUtxoSetStore {
     fn write_many(&mut self, utxos: &[(TransactionOutpoint, UtxoEntry)]) -> Result<(), StoreError> {
         let mut writer = DirectDbWriter::new(&self.db);
         self.access.write_many(&mut writer, &mut utxos.iter().map(|(o, e)| ((*o).into(), Arc::new(e.clone()))))?;
-        self.static_addresses_access
-            .write_many(&mut writer, &mut utxos.iter().filter_map(|(o, e)| e.static_address().map(|address| (address, *o))))?;
+        if let Some(index) = &self.static_addresses {
+            index.write_many(&mut writer, &mut utxos.iter().filter_map(|(o, e)| e.static_address().map(|address| (address, *o))))?;
+        }
         Ok(())
     }
 }
