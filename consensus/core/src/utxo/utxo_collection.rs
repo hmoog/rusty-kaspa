@@ -1,8 +1,8 @@
 use super::utxo_view::UtxoView;
 use crate::HashMap;
 use crate::tx::*;
-use alloc::vec::Vec;
 use core::ops::Deref;
+use hashbrown::hash_map::Entry;
 use kaspa_hashes::Hash;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -36,20 +36,21 @@ impl UtxoCollection {
         replaced
     }
 
+    /// Inserts the entry under the outpoint unless the collection holds one under it, and returns whether it did.
+    pub fn insert_if_vacant(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> bool {
+        let Entry::Vacant(vacant) = self.entries.entry(outpoint) else { return false };
+        if let Some(static_address) = entry.static_address() {
+            self.static_addresses.insert(static_address, outpoint);
+        }
+        vacant.insert(entry);
+        true
+    }
+
     /// Removes the entry under the outpoint and returns it.
     pub fn remove(&mut self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
         let removed = self.entries.remove(outpoint)?;
         self.forget_static_address(outpoint, &removed);
         Some(removed)
-    }
-
-    /// Keeps the entries for which `keep` returns true.
-    pub fn retain(&mut self, mut keep: impl FnMut(&TransactionOutpoint, &UtxoEntry) -> bool) {
-        let dropped: Vec<_> =
-            self.entries.iter().filter(|&(outpoint, entry)| !keep(outpoint, entry)).map(|(outpoint, _)| *outpoint).collect();
-        for outpoint in &dropped {
-            self.remove(outpoint);
-        }
     }
 
     /// Removes all entries.
@@ -94,14 +95,6 @@ impl From<HashMap<TransactionOutpoint, UtxoEntry>> for UtxoCollection {
 impl FromIterator<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
     fn from_iter<I: IntoIterator<Item = (TransactionOutpoint, UtxoEntry)>>(iter: I) -> Self {
         iter.into_iter().collect::<HashMap<_, _>>().into()
-    }
-}
-
-impl Extend<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
-    fn extend<I: IntoIterator<Item = (TransactionOutpoint, UtxoEntry)>>(&mut self, iter: I) {
-        for (outpoint, entry) in iter {
-            self.insert(outpoint, entry);
-        }
     }
 }
 

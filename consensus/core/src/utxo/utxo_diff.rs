@@ -251,9 +251,7 @@ impl UtxoDiff {
     fn remove_entry(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) -> UtxoResult<()> {
         if self.add.contains_with_daa_score(outpoint, entry.block_daa_score) {
             self.add.remove(outpoint);
-        } else if !self.remove.contains_key(outpoint) {
-            self.remove.insert(*outpoint, entry.clone());
-        } else {
+        } else if !self.remove.insert_if_vacant(*outpoint, entry.clone()) {
             return Err(UtxoAlgebraError::DoubleRemoveCall(*outpoint));
         }
         Ok(())
@@ -262,9 +260,7 @@ impl UtxoDiff {
     fn add_entry(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> UtxoResult<()> {
         if self.remove.contains_with_daa_score(&outpoint, entry.block_daa_score) {
             self.remove.remove(&outpoint);
-        } else if !self.add.contains_key(&outpoint) {
-            self.add.insert(outpoint, entry);
-        } else {
+        } else if !self.add.insert_if_vacant(outpoint, entry) {
             return Err(UtxoAlgebraError::DoubleAddCall(outpoint));
         }
         Ok(())
