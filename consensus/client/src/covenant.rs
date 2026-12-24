@@ -450,6 +450,28 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn test_covenant_binding_claim_plain() {
+        let parent_covenant_id = Hash::from_bytes([0xab; HASH_SIZE]);
+        let address_key = Hash::from_bytes([0xcd; HASH_SIZE]);
+        let static_address = crate::hash::js_static_address(&parent_covenant_id, &address_key);
+
+        let obj = Object::new();
+        obj.set("authorizingInput", &JsValue::from(0)).expect("set authorizingInput");
+        obj.set("covenantId", &JsValue::from_str(&static_address.to_string())).expect("set covenantId");
+        obj.set("addressKey", &JsValue::from_str(&address_key.to_string())).expect("set addressKey");
+
+        let binding = CovenantBinding::try_owned_from(obj).expect("try_cast_from failed");
+
+        assert_eq!(binding.get_address_key(), Some(address_key));
+        assert_eq!(CoreCovenantBinding::from(binding.clone()), CoreCovenantBinding::claim(0, parent_covenant_id, address_key));
+
+        let obj = binding.to_js_object().expect("to_js_object failed");
+        let address_key_out =
+            Hash::from_str(&obj.get_string("addressKey").expect("failed to get addressKey")).expect("failed to create Hash from str");
+        assert_eq!(address_key, address_key_out);
+    }
+
+    #[wasm_bindgen_test]
     fn test_covenant_binding_to_json() {
         let covenant_id_in = Hash::from_bytes([0xab; HASH_SIZE]);
         let binding = CovenantBinding::new(0, covenant_id_in);

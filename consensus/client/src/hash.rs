@@ -111,6 +111,17 @@ pub fn js_covenant_id(genesis_outpoint: &TransactionOutpointT, auth_outputs: &Co
     Ok(covenant_id::covenant_id(outpoint, outputs.iter().map(|(i, o)| (*i, o))))
 }
 
+/// Computes the static address that a covenant grants under an address key.
+///
+/// An output claims the address with a covenant binding whose `covenantId` is this address and whose `addressKey`
+/// is the key, authorized by an input that carries the covenant id `parent_covenant_id`.
+///
+/// @category Consensus
+#[wasm_bindgen(js_name = staticAddress)]
+pub fn js_static_address(parent_covenant_id: &native::Hash, address_key: &native::Hash) -> native::Hash {
+    covenant_id::static_address(*parent_covenant_id, *address_key)
+}
+
 #[cfg(all(test, target_arch = "wasm32"))]
 mod tests {
     use super::*;
