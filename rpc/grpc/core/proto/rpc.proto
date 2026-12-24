@@ -1153,7 +1153,7 @@ message RpcOptionalUtxoEntry {
   optional bool isCoinbase = 5;
   optional RpcOptionalUtxoEntryVerboseData verboseData = 6;
   optional string CovenantId = 7;
-  optional bool isStaticAddress = 8;
+  bool isStaticAddress = 8;
 }
 
 message RpcOptionalTransactionInputVerboseData {

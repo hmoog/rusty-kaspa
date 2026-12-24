@@ -438,11 +438,6 @@ mod tests {
         }
     }
 
-    // This test shows that it's possible to decouple sigop_script_units and SCRIPT_UNITS_PER_SIGOP_COUNT_UNIT:
-    // SCRIPT_UNITS_PER_SIGOP_COUNT_UNIT is used as a conversion factor for legacy v0 sigop-count inputs, while
-    // sigop_script_units goal is to determine the price of a signature operation.
-    // Thus, the test shows that by lowering the sigop_script_units from the default (Gram(1000)) to 5,000, the same
-    // input with 1 sigop-count budget, can now suffice for two sigops instead of one.
     /// A static address is claimed only while no unspent output of the UTXO view carries it.
     #[test]
     fn check_claim_of_a_carried_static_address_test() {
@@ -499,6 +494,11 @@ mod tests {
         assert_eq!(validate(&utxo_view), Ok(100));
     }
 
+    // This test shows that it's possible to decouple sigop_script_units and SCRIPT_UNITS_PER_SIGOP_COUNT_UNIT:
+    // SCRIPT_UNITS_PER_SIGOP_COUNT_UNIT is used as a conversion factor for legacy v0 sigop-count inputs, while
+    // sigop_script_units goal is to determine the price of a signature operation.
+    // Thus, the test shows that by lowering the sigop_script_units from the default (Gram(1000)) to 5,000, the same
+    // input with 1 sigop-count budget, can now suffice for two sigops instead of one.
     #[test]
     fn check_scripts_v0_sigop_count_input_fails_by_default_and_succeeds_with_5000_sigop_script_units() {
         let sig_cache = kaspa_txscript::caches::Cache::new(10_000);

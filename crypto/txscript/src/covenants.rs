@@ -115,14 +115,13 @@ impl CovenantsContext {
     /// Constructs the covenants execution context for a transaction.
     ///
     /// Collects per-input and shared covenant relations from the transaction,
-    /// validating covenant bindings and handling the continuation, genesis and
-    /// claim cases. Genesis and claim outputs are validated but do not populate
-    /// the per-input and shared contexts. Claims are listed under the input that
-    /// authorizes them. A static address an input carries passes to at most
-    /// one output.
+    /// validating covenant bindings and handling both continuation and genesis
+    /// cases. Genesis outputs are validated but do not populate covenant contexts.
     ///
-    /// Whether a claimed static address is free depends on the UTXO set and
-    /// is not checked here.
+    /// A claim of a static address is validated and listed under the input that
+    /// authorizes it. A static address an input carries passes to at most one
+    /// output. Whether a claimed static address is free depends on the UTXO set
+    /// and is not checked here.
     pub fn from_tx(tx: &impl VerifiableTransaction) -> Result<Self, CovenantsError> {
         let mut ctx = CovenantsContext::default();
 

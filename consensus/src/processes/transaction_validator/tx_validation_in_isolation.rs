@@ -197,6 +197,14 @@ fn check_tx_version_specific_fields(tx: &Transaction) -> TxResult<()> {
                 return Err(TxRuleError::SigopCountInV1(i, sig_op_count));
             }
         }
+
+        if tx.version < TX_VERSION_STATIC_ADDRESSES {
+            for (i, output) in tx.outputs.iter().enumerate() {
+                if output.covenant.is_some_and(|covenant| covenant.is_claim()) {
+                    return Err(TxRuleError::AddressKeyBelowV2(i));
+                }
+            }
+        }
     } else {
         for (i, input) in tx.inputs.iter().enumerate() {
             if let Some(compute_budget) = input.compute_commit.compute_budget() {
@@ -207,14 +215,6 @@ fn check_tx_version_specific_fields(tx: &Transaction) -> TxResult<()> {
         for (i, output) in tx.outputs.iter().enumerate() {
             if output.covenant.is_some() {
                 return Err(TxRuleError::CovenantBindingInV0(i));
-            }
-        }
-    }
-
-    if tx.version < TX_VERSION_STATIC_ADDRESSES {
-        for (i, output) in tx.outputs.iter().enumerate() {
-            if output.covenant.is_some_and(|covenant| covenant.is_claim()) {
-                return Err(TxRuleError::AddressKeyBelowV2(i));
             }
         }
     }
