@@ -122,7 +122,7 @@ pub trait UtxoPlurality {
 
 impl UtxoPlurality for UtxoEntry {
     fn plurality(&self) -> u64 {
-        utxo_plurality(&self.script_public_key, self.covenant_id.is_some(), self.is_static_address)
+        utxo_plurality(&self.script_public_key, self.covenant_id.is_some(), self.static_address().is_some())
     }
 }
 
