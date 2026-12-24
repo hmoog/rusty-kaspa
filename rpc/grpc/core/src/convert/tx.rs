@@ -520,6 +520,18 @@ mod tests {
     }
 
     #[test]
+    fn test_rpc_covenant_binding_address_key_roundtrip() {
+        let [parent_covenant_id, address_key] = [2, 3].map(|byte| kaspa_consensus_core::Hash::from_bytes([byte; 32]));
+        let binding = kaspa_consensus_core::tx::CovenantBinding::claim(1, parent_covenant_id, address_key);
+
+        let wire: protowire::RpcCovenantBinding = (&kaspa_rpc_core::RpcCovenantBinding(binding)).into();
+        assert_eq!(wire.address_key, Some(address_key.to_string()));
+
+        let decoded = kaspa_rpc_core::RpcCovenantBinding::try_from(&wire).unwrap();
+        assert_eq!(decoded.0, binding);
+    }
+
+    #[test]
     fn test_rpc_utxos_by_covenant_ids_entry_roundtrip() {
         let entry = kaspa_rpc_core::RpcUtxosByCovenantIdsEntry {
             address: None,

@@ -383,7 +383,10 @@ mod tests {
                 orphan,
                 RbfPolicy::Forbidden,
             );
-            assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the first claim of the id");
+            assert!(
+                result.is_ok(),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the first claim of the address"
+            );
 
             // Both transactions pay the same feerate, so no policy lets the second replace the first
             let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
@@ -396,7 +399,7 @@ mod tests {
             assert_eq!(
                 result,
                 Err(RuleError::RejectDoubleClaimInMempool(claim.covenant_id, transaction.id())),
-                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the id"
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the address"
             );
 
             // A claim that pays a higher feerate replaces the first where the policy lets a transaction replace another
@@ -412,7 +415,7 @@ mod tests {
                     assert_eq!(
                         result,
                         Err(RuleError::RejectDoubleClaimInMempool(claim.covenant_id, transaction.id())),
-                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the id"
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the address"
                     );
                     &transaction
                 }
@@ -425,9 +428,38 @@ mod tests {
                     &higher_fee_transaction
                 }
             };
+            // A fee bump of the claim spends the same output and claims the same address, which is one conflict with
+            // one transaction
+            let mut fee_bump_transaction = claimer.clone();
+            fee_bump_transaction.outputs[0].value -= 100 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
+            fee_bump_transaction.finalize();
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                fee_bump_transaction.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            let claimer = match rbf_policy {
+                RbfPolicy::Forbidden => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectDoubleSpendInMempool(claimer.inputs[0].previous_outpoint, claimer.id())),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second spend of the output"
+                    );
+                    claimer
+                }
+                RbfPolicy::Allowed | RbfPolicy::Mandatory => {
+                    assert!(
+                        result.is_ok(),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the fee bump should replace the claim: {result:?}"
+                    );
+                    &fee_bump_transaction
+                }
+            };
             assert!(
                 mining_manager.get_transaction(&claimer.id(), TransactionQuery::All).is_some(),
-                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should hold one claim of the id"
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should hold one claim of the address"
             );
 
             let block_transactions = build_block_transactions(once(&double_claiming_transaction));
@@ -435,7 +467,7 @@ mod tests {
             assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should handle the block");
             assert!(
                 mining_manager.get_transaction(&claimer.id(), TransactionQuery::All).is_none(),
-                "({priority:?}, {orphan:?}, {rbf_policy:?}) the transaction {} shouldn't be in the mempool since a block claimed its id",
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the transaction {} shouldn't be in the mempool since a block claimed its address",
                 claimer.id()
             );
         }
@@ -459,7 +491,7 @@ mod tests {
             first_tx.finalize();
             consensus.add_transaction(first_tx.clone(), 1);
 
-            // A transaction passes the id to its output, which an orphan spends
+            // A transaction passes the covenant id to its output, which an orphan spends
             let continue_id = |parent: &Transaction| {
                 let mut tx = create_transaction(parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
                 tx.version = TX_VERSION_STATIC_ADDRESSES;
@@ -478,7 +510,7 @@ mod tests {
             );
             assert!(result.is_ok(), "the mempool should keep the orphan");
 
-            // A block brings the parent, whose output the consensus now knows as the one that carries the id
+            // A block brings the parent, whose output the consensus now knows as one that carries the covenant id
             consensus.add_transaction(parent.clone(), 1);
             let block_transactions = build_block_transactions(once(&parent));
             let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);

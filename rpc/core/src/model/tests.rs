@@ -279,7 +279,7 @@ mod mockery {
 
     impl Mock for RpcCovenantBinding {
         fn mock() -> Self {
-            Self(CovenantBinding::new(mock(), mock()))
+            Self(CovenantBinding { authorizing_input: mock(), covenant_id: mock(), address_key: mock() })
         }
     }
 

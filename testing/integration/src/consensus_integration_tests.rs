@@ -2980,11 +2980,40 @@ async fn peer_chosen_non_pruning_point_cannot_become_virtual_utxo_anchor() {
     consensus.shutdown(workers);
 }
 
+/// Starts a consensus whose genesis UTXO set holds the given entries and in which static addresses activate as
+/// given. Returns it with the handles of its processors and the hash of its genesis.
+fn init_static_address_consensus(
+    initial_utxo_collection: &[(TransactionOutpoint, UtxoEntry)],
+    activation: ForkActivation,
+) -> (TestConsensus, Vec<std::thread::JoinHandle<()>>, Hash) {
+    let config = ConfigBuilder::new(DEVNET_PARAMS)
+        .skip_proof_of_work()
+        .edit_consensus_params(|p| {
+            p.static_addresses_activation = activation;
+            let mut genesis_multiset = MuHash::new();
+            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
+                genesis_multiset.add_utxo(outpoint, utxo);
+            });
+            p.genesis.utxo_commitment = genesis_multiset.finalize();
+            let genesis_header: Header = (&p.genesis).into();
+            p.genesis.hash = genesis_header.hash;
+        })
+        .build();
+
+    let consensus = TestConsensus::new(&config);
+    let mut genesis_multiset = MuHash::new();
+    consensus.append_imported_pruning_point_utxos(initial_utxo_collection, &mut genesis_multiset);
+    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
+    let wait_handles = consensus.init();
+
+    (consensus, wait_handles, config.genesis.hash)
+}
+
 /// Tests static addresses from claim to end:
-/// 1. An output of a version 2 transaction claims the id its authorizing input's covenant grants under an address key
-/// 2. No second claim is accepted while an unspent output carries the id
-/// 3. The id passes to at most one output, whatever the version of the spending transaction
-/// 4. Spending the output without a successor ends the id, which can then be claimed again
+/// 1. An output of a version 2 transaction claims the address its authorizing input's covenant grants under an address key
+/// 2. No second claim is accepted while an unspent output carries the address
+/// 3. The address passes to at most one output, whatever the version of the spending transaction
+/// 4. Spending the output without a successor ends the address, which can then be claimed again
 #[tokio::test]
 async fn static_address_test() {
     use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
@@ -3023,25 +3052,7 @@ async fn static_address_test() {
         UtxoEntry::new(100 * SOMPI_PER_KASPA, op_true_spk.clone(), 0, false, Some(seeded_address)).with_static_address(true),
     ));
 
-    let config = ConfigBuilder::new(DEVNET_PARAMS)
-        .skip_proof_of_work()
-        .edit_consensus_params(|p| {
-            p.static_addresses_activation = ForkActivation::always();
-            let mut genesis_multiset = MuHash::new();
-            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
-                genesis_multiset.add_utxo(outpoint, utxo);
-            });
-            p.genesis.utxo_commitment = genesis_multiset.finalize();
-            let genesis_header: Header = (&p.genesis).into();
-            p.genesis.hash = genesis_header.hash;
-        })
-        .build();
-
-    let consensus = TestConsensus::new(&config);
-    let mut genesis_multiset = MuHash::new();
-    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
-    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
-    let wait_handles = consensus.init();
+    let (consensus, wait_handles, genesis) = init_static_address_consensus(&initial_utxo_collection, ForkActivation::always());
 
     let amount = initial_utxo_collection[0].1.amount;
     let fee = 5000;
@@ -3071,10 +3082,10 @@ async fn static_address_test() {
         )
     };
 
-    // The output that carries the id, as the index of the virtual UTXO set has it
+    // The output that carries the address, as the index of the virtual UTXO set has it
     let holder = || consensus.get_virtual_static_address_outpoint(address);
 
-    // The index knows the id of the imported output from its entry, so that id cannot be claimed
+    // The index knows the address of the imported output from its entry, so that address cannot be claimed
     assert_eq!(consensus.get_virtual_static_address_outpoint(seeded_address), Some(seeded_address_outpoint));
     let (_, result) = build(
         TX_VERSION_STATIC_ADDRESSES,
@@ -3091,15 +3102,13 @@ async fn static_address_test() {
     );
     assert_eq!(result, Err(TxRuleError::AddressKeyBelowV2(0)));
 
-    // A block cannot hold two claims of one id, even though each is valid by itself
+    // A block cannot hold two claims of one address, even though each is valid by itself
     let (first_claim_tx, result) = claim(0);
     result.unwrap();
     let (second_claim_tx, result) = claim(1);
     result.unwrap();
-    let status = consensus
-        .add_utxo_valid_block_with_parents(100.into(), vec![config.genesis.hash], vec![first_claim_tx, second_claim_tx])
-        .await;
-    assert!(matches!(status, Err(RuleError::DoubleClaimInSameBlock(id)) if id == address), "status = {status:?}");
+    let status = consensus.add_utxo_valid_block_with_parents(100.into(), vec![genesis], vec![first_claim_tx, second_claim_tx]).await;
+    assert!(matches!(status, Err(RuleError::DoubleClaimInSameBlock(claimed)) if claimed == address), "status = {status:?}");
     assert_eq!(holder(), None);
 
     // The first parent output continues its covenant and claims the static address
@@ -3112,7 +3121,7 @@ async fn static_address_test() {
         ],
     );
     result.unwrap();
-    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx.clone()]).await;
+    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![claim_tx.clone()]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
 
     // The index points at the claimed output, whose entry alone is marked: the other output continues the
@@ -3127,11 +3136,11 @@ async fn static_address_test() {
     assert!(is_static_address(1));
     assert!(!is_static_address(0));
 
-    // Another parent output cannot claim the id while the claimed output is unspent
+    // Another parent output cannot claim the address while the claimed output is unspent
     let (_, result) = claim(1);
     assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
 
-    // The claimed output cannot pass the id to two outputs, in a transaction of either version
+    // The claimed output cannot pass the address to two outputs, in a transaction of either version
     let address_amount = claim_tx.outputs[1].value;
     for version in [TX_VERSION_TOCCATA, TX_VERSION_STATIC_ADDRESSES] {
         let (_, result) = build(
@@ -3145,7 +3154,7 @@ async fn static_address_test() {
         assert_eq!(result, Err(TxRuleError::CovenantsError(CovenantsError::StaticAddressDuplicated(address, 2))));
     }
 
-    // A version 1 transaction passes the id to one output, which the index follows, and the id stays claimed
+    // A version 1 transaction passes the address to one output, which the index follows, and the address stays claimed
     let (continue_tx, result) =
         build(TX_VERSION_TOCCATA, address_outpoint, vec![bound(address_amount - fee, CovenantBinding::new(0, address))]);
     result.unwrap();
@@ -3155,7 +3164,7 @@ async fn static_address_test() {
     let (_, result) = claim(1);
     assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
 
-    // Spending that output without a successor ends the id
+    // Spending that output without a successor ends the address
     let (release_tx, result) = build(
         TX_VERSION_TOCCATA,
         TransactionOutpoint::new(continue_tx.id(), 0),
@@ -3166,7 +3175,7 @@ async fn static_address_test() {
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), None);
 
-    // The id is free again, and another parent output claims it
+    // The address is free again, and another parent output claims it
     let (reclaim_tx, result) = claim(1);
     result.unwrap();
     let reclaim_outpoint = TransactionOutpoint::new(reclaim_tx.id(), 0);
@@ -3174,7 +3183,7 @@ async fn static_address_test() {
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), Some(reclaim_outpoint));
 
-    // A block that holds a claim of a carried id is disqualified
+    // A block that holds a claim of a carried address is disqualified
     let (late_claim_tx, result) = claim(2);
     assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
     let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]);
@@ -3188,7 +3197,7 @@ async fn static_address_test() {
     consensus.shutdown(wait_handles);
 }
 
-/// Tests that a transaction of version 2 is accepted from the activation DAA score on.
+/// Tests that a transaction of version 2 is accepted from the block with the activation DAA score on.
 #[tokio::test]
 async fn static_address_activation_test() {
     use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
@@ -3204,25 +3213,9 @@ async fn static_address_activation_test() {
     let amount = 100 * SOMPI_PER_KASPA;
     let initial_utxo_collection = [(parent_outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(parent_covenant_id)))];
 
-    let config = ConfigBuilder::new(DEVNET_PARAMS)
-        .skip_proof_of_work()
-        .edit_consensus_params(|p| {
-            p.static_addresses_activation = ForkActivation::new(p.genesis.daa_score + BLOCKS_UNTIL_ACTIVATION);
-            let mut genesis_multiset = MuHash::new();
-            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
-                genesis_multiset.add_utxo(outpoint, utxo);
-            });
-            p.genesis.utxo_commitment = genesis_multiset.finalize();
-            let genesis_header: Header = (&p.genesis).into();
-            p.genesis.hash = genesis_header.hash;
-        })
-        .build();
-
-    let consensus = TestConsensus::new(&config);
-    let mut genesis_multiset = MuHash::new();
-    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
-    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
-    let wait_handles = consensus.init();
+    let activation_daa_score = DEVNET_PARAMS.genesis.daa_score + BLOCKS_UNTIL_ACTIVATION;
+    let (consensus, wait_handles, genesis) =
+        init_static_address_consensus(&initial_utxo_collection, ForkActivation::new(activation_daa_score));
 
     // Builds a version 2 transaction that claims a static address and validates it against the virtual UTXO set
     let claim = || {
@@ -3241,29 +3234,34 @@ async fn static_address_activation_test() {
         (tx.tx.unwrap_or_clone(), result)
     };
 
-    // Before the activation the version is unknown, to the mempool and in a block
+    // A chain of empty blocks, after which the next block is the last one below the activation DAA score
+    let mut tip = genesis;
+    for i in 1..BLOCKS_UNTIL_ACTIVATION - 1 {
+        let status = consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await;
+        assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+        tip = i.into();
+    }
+
+    // There the version is unknown, to the mempool and in a block
     let (claim_tx, result) = claim();
     assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)));
-    let block = consensus.build_block_with_parents_and_transactions(100.into(), vec![config.genesis.hash], vec![claim_tx]);
+    let block = consensus.build_block_with_parents_and_transactions(100.into(), vec![tip], vec![claim_tx]);
+    assert_eq!(block.header.daa_score, activation_daa_score - 1);
     let status = consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await;
     assert!(
         matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)))),
         "status = {status:?}"
     );
 
-    // A chain of empty blocks reaches the activation DAA score
-    let mut tip = config.genesis.hash;
-    for i in 1..=BLOCKS_UNTIL_ACTIVATION {
-        let status = consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await;
-        assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
-        tip = i.into();
-    }
-
-    // From there on the transaction is accepted
+    // One more empty block, and the next block has the activation DAA score: the transaction is accepted
+    let last = Hash::from(BLOCKS_UNTIL_ACTIVATION - 1);
+    let status = consensus.add_utxo_valid_block_with_parents(last, vec![tip], vec![]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     let (claim_tx, result) = claim();
     result.unwrap();
-    let status = consensus.add_utxo_valid_block_with_parents(200.into(), vec![tip], vec![claim_tx]).await;
+    let status = consensus.add_utxo_valid_block_with_parents(200.into(), vec![last], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    assert_eq!(consensus.get_header(200.into()).unwrap().daa_score, activation_daa_score);
 
     consensus.shutdown(wait_handles);
 }
@@ -3288,27 +3286,9 @@ async fn static_address_reorg_test() {
     let amount = 100 * SOMPI_PER_KASPA;
     let initial_utxo_collection = [(parent_outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(parent_covenant_id)))];
 
-    let config = ConfigBuilder::new(DEVNET_PARAMS)
-        .skip_proof_of_work()
-        .edit_consensus_params(|p| {
-            p.static_addresses_activation = ForkActivation::always();
-            let mut genesis_multiset = MuHash::new();
-            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
-                genesis_multiset.add_utxo(outpoint, utxo);
-            });
-            p.genesis.utxo_commitment = genesis_multiset.finalize();
-            let genesis_header: Header = (&p.genesis).into();
-            p.genesis.hash = genesis_header.hash;
-        })
-        .build();
+    let (consensus, wait_handles, genesis) = init_static_address_consensus(&initial_utxo_collection, ForkActivation::always());
 
-    let consensus = TestConsensus::new(&config);
-    let mut genesis_multiset = MuHash::new();
-    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
-    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
-    let wait_handles = consensus.init();
-
-    // Two transactions that spend the parent output: one claims the id, the other claims nothing. Both are built
+    // Two transactions that spend the parent output: one claims the address, the other claims nothing. Both are built
     // while the output is unspent, which populates their storage mass.
     let fee = 5000;
     let build = |output: TransactionOutput| {
@@ -3335,19 +3315,19 @@ async fn static_address_reorg_test() {
     let holder = || consensus.get_virtual_static_address_outpoint(address);
 
     // A chain whose first block holds the claim
-    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx]).await;
+    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), Some(claimed_outpoint));
 
     // A longer chain from genesis spends the parent output without a claim. Once it is selected, the claim is a
-    // double spend and the id is carried by no output.
-    consensus.add_utxo_valid_block_with_parents(11.into(), vec![config.genesis.hash], vec![plain_tx]).await.unwrap();
+    // double spend and the address is carried by no output.
+    consensus.add_utxo_valid_block_with_parents(11.into(), vec![genesis], vec![plain_tx]).await.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(12.into(), vec![11.into()], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(consensus.get_sink(), Hash::from(12u64));
     assert_eq!(holder(), None);
 
-    // The first chain grows past it, and the claimed output carries the id again
+    // The first chain grows past it, and the claimed output carries the address again
     consensus.add_utxo_valid_block_with_parents(2.into(), vec![1.into()], vec![]).await.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(3.into(), vec![2.into()], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
@@ -3357,11 +3337,120 @@ async fn static_address_reorg_test() {
     consensus.shutdown(wait_handles);
 }
 
+/// Tests the spending of the output that carries a static address:
+/// 1. The transaction that spends it cannot claim the address again, whether it passes the address on or ends it
+/// 2. The transaction claims an address that the carried one grants, as under any covenant id
+/// 3. A block that ends the address cannot claim it again: the claim is accepted from the next block on
+#[tokio::test]
+async fn static_address_spend_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
+    use kaspa_consensus_core::hashing::covenant_id::static_address;
+    use kaspa_consensus_core::tx::CovenantBinding;
+
+    init_allocator_with_default_settings();
+
+    let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
+    let parent_covenant_id = Hash::from_bytes([0x50; 32]);
+    let address_key = Hash::from_bytes([0x5a; 32]);
+    let address = static_address(parent_covenant_id, address_key);
+    let nested_key = Hash::from_bytes([0x5b; 32]);
+    let nested_address = static_address(address, nested_key);
+
+    // An output that carries the address, and an output of the parent covenant that is able to authorize a claim of it
+    let amount = 100 * SOMPI_PER_KASPA;
+    let [address_outpoint, parent_outpoint] = [1u64, 2].map(|i| TransactionOutpoint::new(i.into(), 0));
+    let initial_utxo_collection = [
+        (address_outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(address)).with_static_address(true)),
+        (parent_outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(parent_covenant_id))),
+    ];
+    let (consensus, wait_handles, genesis) = init_static_address_consensus(&initial_utxo_collection, ForkActivation::always());
+
+    let fee = 5000;
+    let bound = |value: u64, covenant: CovenantBinding| TransactionOutput::with_covenant(value, op_true_spk.clone(), Some(covenant));
+    let plain = |value: u64| TransactionOutput::new(value, op_true_spk.clone());
+
+    // Builds a version 2 transaction and validates it against the virtual UTXO set, which also populates its
+    // storage mass
+    let build = |outpoints: Vec<TransactionOutpoint>, outputs: Vec<TransactionOutput>| {
+        let inputs = outpoints.into_iter().map(|outpoint| TransactionInput::new_with_compute_budget(outpoint, vec![], 0, 0)).collect();
+        let tx = Transaction::new(TX_VERSION_STATIC_ADDRESSES, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+        let mut tx = MutableTransaction::from_tx(tx);
+        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
+        (tx.tx.unwrap_or_clone(), result)
+    };
+    let holder = |address: Hash| consensus.get_virtual_static_address_outpoint(address);
+    let is_unspent = |outpoint: TransactionOutpoint| {
+        consensus.get_virtual_utxos(None, usize::MAX, false).iter().any(|(candidate, _)| *candidate == outpoint)
+    };
+
+    // A transaction spends the output that carries the address and the parent output, which claims the address.
+    // The claim is refused whether the transaction passes the address on or ends it.
+    let claim_output = bound(amount - fee, CovenantBinding::claim(1, parent_covenant_id, address_key));
+    for successor in [bound(amount, CovenantBinding::new(0, address)), plain(amount)] {
+        let (_, result) = build(vec![address_outpoint, parent_outpoint], vec![successor, claim_output.clone()]);
+        assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
+    }
+
+    // The output that carries the address authorizes a claim under it, and passes the address on
+    let (nested_claim_tx, result) = build(
+        vec![address_outpoint],
+        vec![
+            bound(amount / 2, CovenantBinding::new(0, address)),
+            bound(amount / 2 - fee, CovenantBinding::claim(0, address, nested_key)),
+        ],
+    );
+    result.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![nested_claim_tx.clone()]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    let address_outpoint = TransactionOutpoint::new(nested_claim_tx.id(), 0);
+    assert_eq!(holder(address), Some(address_outpoint));
+    assert_eq!(holder(nested_address), Some(TransactionOutpoint::new(nested_claim_tx.id(), 1)));
+
+    // Two transactions: one ends the address, the other claims it from the parent output. The claim is refused
+    // while the address is carried.
+    let (end_tx, result) = build(vec![address_outpoint], vec![plain(amount / 2 - fee)]);
+    result.unwrap();
+    let claim = || build(vec![parent_outpoint], vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, address_key))]);
+    let (claim_tx, result) = claim();
+    assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
+
+    // A block that holds both is disqualified, since its transactions are validated against the UTXO set before it
+    let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]);
+    let mut block = consensus.build_utxo_valid_block_with_parents(2.into(), vec![1.into()], miner_data, vec![end_tx]);
+    block.transactions.push(claim_tx);
+    block.header.hash_merkle_root = calc_hash_merkle_root(block.transactions.iter());
+    let status = consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await;
+    assert!(matches!(status, Ok(BlockStatus::StatusDisqualifiedFromChain)), "status = {status:?}");
+    assert_eq!(holder(address), Some(address_outpoint));
+
+    // A chain block that merges it accepts the transaction that ends the address and not the claim, which leaves
+    // the parent output unspent
+    consensus.add_utxo_valid_block_with_parents(3.into(), vec![1.into()], vec![]).await.unwrap();
+    consensus.add_utxo_valid_block_with_parents(4.into(), vec![3.into()], vec![]).await.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(5.into(), vec![4.into(), 2.into()], vec![]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    assert_eq!(consensus.get_sink(), Hash::from(5u64));
+    assert_eq!(holder(address), None);
+    assert!(!is_unspent(address_outpoint));
+    assert!(is_unspent(parent_outpoint));
+
+    // From there on the claim is accepted. The address claimed under the ended one is still carried.
+    let (claim_tx, result) = claim();
+    result.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(6.into(), vec![5.into()], vec![claim_tx.clone()]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    assert_eq!(holder(address), Some(TransactionOutpoint::new(claim_tx.id(), 0)));
+    assert_eq!(holder(nested_address), Some(TransactionOutpoint::new(nested_claim_tx.id(), 1)));
+
+    consensus.shutdown(wait_handles);
+}
+
 /// Tests the rule within the mergeset of a chain block, where the output that carries a static address is looked up
 /// among the outputs the merged blocks have created and spent so far:
 /// 1. Of two claims of one address in parallel blocks, the one on the selected chain is accepted
 /// 2. A claim in a merged block is accepted when a block merged before it ends the address
-/// 3. An output that one mergeset creates and spends is reported with its mark
+/// 3. An output that one mergeset creates and spends is reported with its mark, whether its address was claimed in
+///    the mergeset or carried into it
 #[tokio::test]
 async fn static_address_mergeset_test() {
     use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
@@ -3381,25 +3470,7 @@ async fn static_address_mergeset_test() {
     let initial_utxo_collection = [first_parent_outpoint, second_parent_outpoint]
         .map(|outpoint| (outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(parent_covenant_id))));
 
-    let config = ConfigBuilder::new(DEVNET_PARAMS)
-        .skip_proof_of_work()
-        .edit_consensus_params(|p| {
-            p.static_addresses_activation = ForkActivation::always();
-            let mut genesis_multiset = MuHash::new();
-            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
-                genesis_multiset.add_utxo(outpoint, utxo);
-            });
-            p.genesis.utxo_commitment = genesis_multiset.finalize();
-            let genesis_header: Header = (&p.genesis).into();
-            p.genesis.hash = genesis_header.hash;
-        })
-        .build();
-
-    let consensus = TestConsensus::new(&config);
-    let mut genesis_multiset = MuHash::new();
-    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
-    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
-    let wait_handles = consensus.init();
+    let (consensus, wait_handles, genesis) = init_static_address_consensus(&initial_utxo_collection, ForkActivation::always());
 
     let fee = 5000;
     let bound = |value: u64, covenant: CovenantBinding| TransactionOutput::with_covenant(value, op_true_spk.clone(), Some(covenant));
@@ -3428,10 +3499,10 @@ async fn static_address_mergeset_test() {
     // Block 1 holds one claim. The other is in a parallel block whose chain becomes the selected one, and block 13
     // merges both: the output of the selected chain carries the address, and the claim of block 1 is not accepted,
     // which leaves the parent output it spends unspent.
-    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx]).await;
+    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), Some(claimed_outpoint));
-    consensus.add_utxo_valid_block_with_parents(11.into(), vec![config.genesis.hash], vec![parallel_claim_tx.clone()]).await.unwrap();
+    consensus.add_utxo_valid_block_with_parents(11.into(), vec![genesis], vec![parallel_claim_tx.clone()]).await.unwrap();
     consensus.add_utxo_valid_block_with_parents(12.into(), vec![11.into()], vec![]).await.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(13.into(), vec![12.into(), 1.into()], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
@@ -3440,21 +3511,27 @@ async fn static_address_mergeset_test() {
     assert!(is_unspent(first_parent_outpoint));
     assert!(!is_unspent(claimed_outpoint));
 
-    // A chain of empty blocks, longer than the chain of the four blocks that follow, so that one block merges those
+    // A chain of empty blocks, longer than the chain of the five blocks that follow, so that one block merges those
     let mut tip = Hash::from(13u64);
-    for i in 21..=25u64 {
+    for i in 21..=26u64 {
         consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await.unwrap();
         tip = i.into();
     }
     assert_eq!(holder(), Some(address_outpoint));
 
-    // The first of the four blocks ends the address
-    let end_tx =
-        build(vec![address_outpoint], vec![TransactionOutput::new(parallel_claim_tx.outputs[0].value - fee, op_true_spk.clone())]);
-    consensus.add_utxo_valid_block_with_parents(31.into(), vec![13.into()], vec![end_tx]).await.unwrap();
+    // The first of the five blocks passes the address on, and the second ends it
+    let continue_tx =
+        build(vec![address_outpoint], vec![bound(parallel_claim_tx.outputs[0].value - fee, CovenantBinding::new(0, address))]);
+    consensus.add_utxo_valid_block_with_parents(30.into(), vec![13.into()], vec![continue_tx.clone()]).await.unwrap();
+    assert_eq!(holder(), Some(TransactionOutpoint::new(continue_tx.id(), 0)));
+    let end_tx = build(
+        vec![TransactionOutpoint::new(continue_tx.id(), 0)],
+        vec![TransactionOutput::new(continue_tx.outputs[0].value - fee, op_true_spk.clone())],
+    );
+    consensus.add_utxo_valid_block_with_parents(31.into(), vec![30.into()], vec![end_tx.clone()]).await.unwrap();
     assert_eq!(holder(), None);
 
-    // The second claims it again from the parent output that is still unspent, which also continues its covenant
+    // The third claims it again from the parent output that is still unspent, which also continues its covenant
     let reclaim_tx = build(
         vec![first_parent_outpoint],
         vec![bound(amount / 2 - fee, claim_binding), bound(amount / 2, CovenantBinding::new(0, parent_covenant_id))],
@@ -3462,7 +3539,7 @@ async fn static_address_mergeset_test() {
     consensus.add_utxo_valid_block_with_parents(32.into(), vec![31.into()], vec![reclaim_tx.clone()]).await.unwrap();
     assert_eq!(holder(), Some(TransactionOutpoint::new(reclaim_tx.id(), 0)));
 
-    // The third and the fourth pass on both: the address in the first output, the parent covenant in the second
+    // The fourth and the fifth pass on both: the address in the first output, the parent covenant in the second
     let pass = |previous: &Transaction| {
         build(
             vec![TransactionOutpoint::new(previous.id(), 0), TransactionOutpoint::new(previous.id(), 1)],
@@ -3479,36 +3556,38 @@ async fn static_address_mergeset_test() {
     let last_outpoint = TransactionOutpoint::new(second_pass_tx.id(), 0);
     assert_eq!(holder(), Some(last_outpoint));
 
-    // Block 40 merges the four blocks. Within its mergeset the address is ended, claimed and passed on twice.
-    let status = consensus.add_utxo_valid_block_with_parents(40.into(), vec![25.into(), 34.into()], vec![]).await;
+    // Block 40 merges the five blocks. Within its mergeset the address is passed on, ended, claimed and passed on
+    // twice.
+    let status = consensus.add_utxo_valid_block_with_parents(40.into(), vec![26.into(), 34.into()], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(consensus.get_sink(), Hash::from(40u64));
     assert_eq!(holder(), Some(last_outpoint));
     assert!(!is_unspent(address_outpoint));
 
-    // The outputs that the mergeset created and spent are reported with their marks: the first output of a
-    // transaction carried the address, the second an ordinary covenant id
-    let input_marks = |result: TransactionQueryResult, tx: &Transaction| -> Vec<bool> {
+    // The outputs that the mergeset created and spent are reported with their marks. The transaction that ends the
+    // address spends an output which carried it on from before the mergeset. Of the outputs the last two transactions
+    // spend, the first carried the address claimed in the mergeset and the second an ordinary covenant id.
+    let input_marks = |result: &TransactionQueryResult, tx: &Transaction| -> Vec<bool> {
         let TransactionQueryResult::SignableTransaction(populated_txs) = result else { panic!("expected populated transactions") };
         let populated_tx = populated_txs.iter().find(|populated_tx| populated_tx.tx.id() == tx.id()).unwrap();
         populated_tx.entries.iter().map(|entry| entry.as_ref().unwrap().is_static_address).collect()
     };
-    for tx in [&pass_tx, &second_pass_tx] {
-        let result = consensus.get_transactions_by_accepting_block(40.into(), None, TransactionType::SignableTransaction).unwrap();
-        assert_eq!(input_marks(result, tx), [true, false]);
-    }
+    let result = consensus.get_transactions_by_accepting_block(40.into(), None, TransactionType::SignableTransaction).unwrap();
+    assert_eq!(input_marks(&result, &end_tx), [true]);
+    assert_eq!(input_marks(&result, &pass_tx), [true, false]);
+    assert_eq!(input_marks(&result, &second_pass_tx), [true, false]);
     let acceptance_data = consensus.get_block_acceptance_data(40.into()).unwrap();
     let merged_block = acceptance_data.iter().find(|merged_block| merged_block.block_hash == Hash::from(34u64)).unwrap().clone();
     let result = consensus
         .get_transactions_by_block_acceptance_data(40.into(), merged_block, None, TransactionType::SignableTransaction)
         .unwrap();
-    assert_eq!(input_marks(result, &second_pass_tx), [true, false]);
+    assert_eq!(input_marks(&result, &second_pass_tx), [true, false]);
 
     consensus.shutdown(wait_handles);
 }
 
 /// Tests that the script of the parent covenant decides which static addresses are claimed under it. The script
-/// reads the claims its input authorizes: it allows one claim, whose id must be the one the covenant grants under
+/// reads the claims its input authorizes: it allows one claim, whose address must be the one the covenant grants under
 /// one address key.
 #[tokio::test]
 async fn static_address_parent_script_test() {
@@ -3541,7 +3620,7 @@ async fn static_address_parent_script_test() {
         .unwrap()
         .add_op(OpAuthClaimIdx)
         .unwrap()
-        // The id the output carries
+        // The address the output claims
         .add_op(OpOutputCovenantId)
         .unwrap()
         // is the one the covenant of this input grants under the one key the script allows
@@ -3573,25 +3652,7 @@ async fn static_address_parent_script_test() {
         },
     )];
 
-    let config = ConfigBuilder::new(DEVNET_PARAMS)
-        .skip_proof_of_work()
-        .edit_consensus_params(|p| {
-            p.static_addresses_activation = ForkActivation::always();
-            let mut genesis_multiset = MuHash::new();
-            initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
-                genesis_multiset.add_utxo(outpoint, utxo);
-            });
-            p.genesis.utxo_commitment = genesis_multiset.finalize();
-            let genesis_header: Header = (&p.genesis).into();
-            p.genesis.hash = genesis_header.hash;
-        })
-        .build();
-
-    let consensus = TestConsensus::new(&config);
-    let mut genesis_multiset = MuHash::new();
-    consensus.append_imported_pruning_point_utxos(&initial_utxo_collection, &mut genesis_multiset);
-    consensus.import_pruning_point_utxo_set(config.genesis.hash, genesis_multiset).unwrap();
-    let wait_handles = consensus.init();
+    let (consensus, wait_handles, genesis) = init_static_address_consensus(&initial_utxo_collection, ForkActivation::always());
 
     // Builds a transaction that spends the parent output and validates it against the virtual UTXO set, which also
     // populates its storage mass
@@ -3632,16 +3693,16 @@ async fn static_address_parent_script_test() {
 
     // The parent refuses a claim under a key its script does not allow
     let (_, result) = claim(&[other_key]);
-    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(_))), "result = {result:?}");
+    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(TxScriptError::EvalFalse))), "result = {result:?}");
 
     // and a second claim next to the one it allows
     let (_, result) = claim(&[granted_key, other_key]);
-    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(_))), "result = {result:?}");
+    assert!(matches!(result, Err(TxRuleError::SignatureEmpty(TxScriptError::VerifyError))), "result = {result:?}");
 
     // It authorizes the one claim under the key it allows
     let (claim_tx, result) = claim(&[granted_key]);
     result.unwrap();
-    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![claim_tx]).await;
+    let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
 
     consensus.shutdown(wait_handles);
