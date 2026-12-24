@@ -130,7 +130,7 @@ impl CovenantsContext {
         let mut genesis_ctxs: HashMap<(usize, Hash), Vec<usize>> = HashMap::new();
 
         // Static addresses claimed so far.
-        let mut claimed_ids: HashSet<Hash> = HashSet::new();
+        let mut claimed_addresses: HashSet<Hash> = HashSet::new();
 
         for (i, (_, entry)) in tx.populated_inputs().enumerate() {
             if let Some(covenant_id) = entry.covenant_id {
@@ -151,7 +151,7 @@ impl CovenantsContext {
 
             if let Some(address_key) = address_key {
                 // Claim case: the covenant of the authorizing input grants the static address under the address key.
-                // The id is validated by recomputing it and is claimed by this output alone. Like a genesis, the relation
+                // The address is validated by recomputing it and is claimed by this output alone. Like a genesis, the relation
                 // is not added to the per-input and shared contexts. It is listed among the claims of the input.
 
                 let Some(parent_covenant_id) = utxo_entry.covenant_id else {
@@ -162,7 +162,7 @@ impl CovenantsContext {
                     return Err(CovenantsError::WrongStaticAddress(i, covenant_id));
                 }
 
-                if !claimed_ids.insert(covenant_id) {
+                if !claimed_addresses.insert(covenant_id) {
                     return Err(CovenantsError::DuplicateStaticAddressClaim(i, covenant_id));
                 }
 
@@ -194,7 +194,7 @@ impl CovenantsContext {
             }
         }
 
-        // A static address passes to at most one of the outputs that continue it
+        // A static address passes to at most one of the outputs that continue it.
         for (_, entry) in tx.populated_inputs() {
             if let Some(covenant_id) = entry.static_address() {
                 let successors = ctx.num_covenant_outputs(covenant_id);
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(actual_ctx, expected_ctx);
     }
 
-    /// Builds a transaction with one input per given covenant id, all authorizing the given bindings.
+    /// Builds a version 2 transaction with one input per given covenant id and one output per given binding.
     fn create_claim_tx(input_covenant_ids: Vec<Option<Hash>>, bindings: Vec<CovenantBinding>) -> (Transaction, Vec<UtxoEntry>) {
         let inputs = (0..input_covenant_ids.len())
             .map(|i| TransactionInput::new(TransactionOutpoint::new((i as u64).into(), 0), vec![], 0, 0))
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn test_claim_under_another_covenant_is_rejected() {
-        // The id is the one covenant 8 grants under the key, but the authorizing input carries covenant 7
+        // The address is the one covenant 8 grants under the key, but the authorizing input carries covenant 7
         let binding = CovenantBinding::claim(0, 8u64.into(), 9u64.into());
         let (tx, utxos) = create_claim_tx(vec![Some(7u64.into())], vec![binding]);
         let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos));
@@ -586,8 +586,8 @@ mod tests {
     }
 
     #[test]
-    fn test_claim_with_a_foreign_id_is_rejected() {
-        // A claim cannot name an id of its own choosing, such as the id of the parent covenant
+    fn test_claim_with_a_foreign_address_is_rejected() {
+        // A claim cannot name an address of its own choosing, such as the id of the parent covenant
         let parent: Hash = 7u64.into();
         let binding = CovenantBinding { authorizing_input: 0, covenant_id: parent, address_key: Some(9u64.into()) };
         let (tx, utxos) = create_claim_tx(vec![Some(parent)], vec![binding]);
@@ -612,7 +612,7 @@ mod tests {
 
     #[test]
     fn test_claim_twice_in_one_transaction_is_rejected() {
-        // Two inputs of the parent covenant each authorize a claim of the same id
+        // Two inputs of the parent covenant each authorize a claim of the same address
         let parent: Hash = 7u64.into();
         let key: Hash = 9u64.into();
         let (tx, utxos) = create_claim_tx(

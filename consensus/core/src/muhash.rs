@@ -79,7 +79,7 @@ mod tests {
     use crate::tx::ScriptPublicKey;
     use kaspa_hashes::Hash;
 
-    /// The UTXO commitment tells an entry whose covenant id is a static address from one with an ordinary covenant id
+    /// The UTXO commitment tells an entry whose covenant id is a static address from one with an ordinary covenant id.
     #[test]
     fn test_static_address_is_committed() {
         let outpoint = TransactionOutpoint::new(Hash::from_u64_word(1), 0);

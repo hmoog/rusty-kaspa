@@ -682,23 +682,23 @@ mod tests {
         assert_eq!(reversed.added().static_address_outpoint(&covenant_id), Some(outpoint(1)));
         assert_eq!(reversed.removed().static_address_outpoint(&covenant_id), Some(outpoint(2)));
 
-        // Undoing the step returns the id to the first output
+        // Undoing the step returns the address to the first output
         diff.with_diff_in_place(&step.as_reversed()).unwrap();
         assert_eq!(diff.added().static_address_outpoint(&covenant_id), Some(outpoint(1)));
 
-        // A diff read from its bytes finds the ids again
+        // A diff read from its bytes finds the addresses again
         let decoded: UtxoDiff = bincode::deserialize(&bincode::serialize(&step).unwrap()).unwrap();
         assert_eq!(decoded, step);
         assert_eq!(decoded.added().static_address_outpoint(&covenant_id), Some(outpoint(2)));
 
-        // The diff between two states that carry the id at different outputs moves it
+        // The diff between two states that carry the address at different outputs moves it
         let first = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(1), marked(1))]), UtxoCollection::default());
         let second = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(2), marked(2))]), UtxoCollection::default());
         let between = first.diff_from(&second).unwrap();
         assert_eq!(between.removed().static_address_outpoint(&covenant_id), Some(outpoint(1)));
         assert_eq!(between.added().static_address_outpoint(&covenant_id), Some(outpoint(2)));
 
-        // Spending the output without a successor leaves no output that carries the id
+        // Spending the output without a successor leaves no output that carries the address
         diff.remove_entry(&outpoint(1), &marked(1)).unwrap();
         assert_eq!(diff.added().static_address_outpoint(&covenant_id), None);
         assert_eq!(diff.added().static_addresses().count(), 0);

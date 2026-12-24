@@ -38,7 +38,7 @@ impl<V: UtxoView, D: ImmutableUtxoDiff> UtxoView for ComposedUtxoView<V, D> {
     }
 
     fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        // First check diff added entries, which are found by the id
+        // First check diff added entries, which are indexed by static address
         if let Some(outpoint) = self.diff.added().static_address_outpoint(covenant_id) {
             return Some(outpoint);
         }

@@ -42,7 +42,7 @@ impl RbfPolicy {
     }
 }
 
-/// What two transactions both take, where only one of them can
+/// What two conflicting transactions compete for: an outpoint both spend, or a static address both claim
 pub(crate) enum Contested {
     Outpoint(TransactionOutpoint),
     StaticAddress(Hash),

@@ -286,7 +286,7 @@ mod tests {
         assert!(message.is_static_address);
         assert_eq!(UtxoEntry::try_from(message.clone()).unwrap(), entry);
 
-        // Only a covenant id is a static address
+        // A mark without a covenant id is dropped
         let malformed = protowire::UtxoEntry { covenant_id: None, ..message };
         assert!(!UtxoEntry::try_from(malformed).unwrap().is_static_address);
     }

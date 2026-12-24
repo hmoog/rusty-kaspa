@@ -143,9 +143,8 @@ impl UtxoView for UtxoCollection {
         self.get(outpoint).cloned()
     }
 
-    /// A plain collection is keyed by outpoint only, so this visits its entries. A UTXO set store and the
-    /// sides of a UTXO diff find the outpoint by the id.
     fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
+        // A plain collection is keyed by outpoint only, so the lookup visits its entries
         self.iter().find(|(_, entry)| entry.static_address() == Some(*covenant_id)).map(|(outpoint, _)| *outpoint)
     }
 }

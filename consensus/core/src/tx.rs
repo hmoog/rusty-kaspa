@@ -207,7 +207,7 @@ pub struct CovenantBinding {
     /// Key under which the output claims a static address from the covenant
     /// of its authorizing input.
     ///
-    /// A claimed id is computed by
+    /// The claimed address is computed by
     /// [`static_address()`](fn@crate::hashing::covenant_id::static_address)
     /// and is carried by at most one unspent output at a time.
     #[serde(default)]
