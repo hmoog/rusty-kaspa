@@ -542,7 +542,6 @@ mod mockery {
                 block_daa_score: mock(),
                 is_coinbase: mock(),
                 covenant_id: mock(),
-                is_static_address: mock(),
             }
         }
     }
@@ -556,7 +555,6 @@ mod mockery {
                 is_coinbase: mock(),
                 verbose_data: mock(),
                 covenant_id: mock(),
-                is_static_address: mock(),
             }
         }
     }

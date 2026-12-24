@@ -36,8 +36,6 @@ pub struct SerializableUtxoEntry {
     pub block_daa_score: u64,
     pub is_coinbase: bool,
     pub covenant_id: Option<Hash>,
-    #[serde(default)]
-    pub is_static_address: bool,
 }
 
 impl AsRef<SerializableUtxoEntry> for SerializableUtxoEntry {
@@ -56,7 +54,6 @@ impl From<&UtxoEntryReference> for SerializableUtxoEntry {
             block_daa_score: utxo.block_daa_score,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
-            is_static_address: utxo.is_static_address,
         }
     }
 }
@@ -70,7 +67,6 @@ impl From<&cctx::UtxoEntry> for SerializableUtxoEntry {
             block_daa_score: utxo.block_daa_score,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
-            is_static_address: utxo.is_static_address,
         }
     }
 }
@@ -84,7 +80,7 @@ impl TryFrom<&SerializableUtxoEntry> for cctx::UtxoEntry {
             block_daa_score: utxo.block_daa_score,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
-            is_static_address: utxo.is_static_address,
+            is_static_address: false,
         })
     }
 }
@@ -135,7 +131,6 @@ impl TryFrom<&SerializableTransactionInput> for UtxoEntryReference {
             block_daa_score: input.utxo.block_daa_score,
             is_coinbase: input.utxo.is_coinbase,
             covenant_id: input.utxo.covenant_id,
-            is_static_address: input.utxo.is_static_address,
         };
 
         Ok(Self { utxo: Arc::new(utxo) })

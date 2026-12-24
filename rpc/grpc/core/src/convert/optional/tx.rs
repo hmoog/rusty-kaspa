@@ -84,7 +84,6 @@ from!(item: &kaspa_rpc_core::RpcOptionalUtxoEntry, protowire::RpcOptionalUtxoEnt
         is_coinbase: item.is_coinbase,
         verbose_data: item.verbose_data.as_ref().map(|x| x.into()),
         covenant_id: item.covenant_id.as_ref().map(|x| x.to_string()),
-        is_static_address: Some(item.is_static_address),
     }
 });
 
@@ -183,7 +182,6 @@ try_from!(item: &protowire::RpcOptionalUtxoEntry, kaspa_rpc_core::RpcOptionalUtx
         is_coinbase: item.is_coinbase,
         verbose_data: item.verbose_data.as_ref().map(|x| x.try_into()).transpose()?,
         covenant_id: item.covenant_id.as_ref().map(|x| Hash::from_str(x)).transpose()?,
-        is_static_address: item.is_static_address.unwrap_or_default(),
     }
 });
 

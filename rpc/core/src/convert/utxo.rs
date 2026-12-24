@@ -28,8 +28,7 @@ pub fn utxo_set_into_rpc(item: &UtxoSetByScriptPublicKey, prefix: Option<Prefix>
                         utxo_key_suffix_record.daa_score(),
                         entry.is_coinbase,
                         entry.covenant_id,
-                    )
-                    .with_static_address(entry.is_static_address),
+                    ),
                 })
                 .collect::<Vec<_>>()
         })
@@ -51,8 +50,7 @@ pub fn ordered_utxo_set_into_rpc(item: &OrderedUtxoEntries, prefix: Prefix) -> V
                         utxo_key_suffix_record.daa_score(),
                         entry.is_coinbase,
                         entry.covenant_id,
-                    )
-                    .with_static_address(entry.is_static_address),
+                    ),
                 })
                 .collect::<Vec<_>>()
         })
@@ -70,8 +68,7 @@ pub fn ordered_covenant_utxo_set_into_rpc(item: &OrderedCovenantUtxoEntries, pre
                 utxo_key_suffix_record.daa_score(),
                 entry.is_coinbase,
                 entry.covenant_id,
-            )
-            .with_static_address(entry.is_static_address),
+            ),
         })
         .collect::<Vec<_>>()
 }

@@ -26,8 +26,6 @@ pub struct RpcOptionalUtxoEntry {
     pub is_coinbase: Option<bool>,
     pub verbose_data: Option<RpcOptionalUtxoEntryVerboseData>,
     pub covenant_id: Option<RpcHash>,
-    #[serde(default)]
-    pub is_static_address: bool,
 }
 
 impl RpcOptionalUtxoEntry {
@@ -47,7 +45,7 @@ impl RpcOptionalUtxoEntry {
         verbose_data: Option<RpcOptionalUtxoEntryVerboseData>,
         covenant_id: Option<RpcHash>,
     ) -> Self {
-        Self { amount, script_public_key, block_daa_score, is_coinbase, verbose_data, covenant_id, is_static_address: false }
+        Self { amount, script_public_key, block_daa_score, is_coinbase, verbose_data, covenant_id }
     }
 }
 
@@ -60,7 +58,6 @@ impl From<UtxoEntry> for RpcOptionalUtxoEntry {
             is_coinbase: Some(entry.is_coinbase),
             verbose_data: None,
             covenant_id: entry.covenant_id,
-            is_static_address: entry.is_static_address,
         }
     }
 }
@@ -81,21 +78,20 @@ impl TryFrom<RpcOptionalUtxoEntry> for UtxoEntry {
                 .is_coinbase
                 .ok_or(RpcError::MissingRpcFieldError("RpcUtxoEntry".to_string(), "is_coinbase".to_string()))?,
             covenant_id: entry.covenant_id,
-            is_static_address: entry.is_static_address,
+            is_static_address: false,
         })
     }
 }
 
 impl Serializer for RpcOptionalUtxoEntry {
     fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        store!(u8, &3, writer)?;
+        store!(u8, &2, writer)?;
         store!(Option<u64>, &self.amount, writer)?;
         store!(Option<ScriptPublicKey>, &self.script_public_key, writer)?;
         store!(Option<u64>, &self.block_daa_score, writer)?;
         store!(Option<bool>, &self.is_coinbase, writer)?;
         serialize!(Option<RpcOptionalUtxoEntryVerboseData>, &self.verbose_data, writer)?;
         store!(Option<RpcHash>, &self.covenant_id, writer)?;
-        store!(bool, &self.is_static_address, writer)?;
 
         Ok(())
     }
@@ -112,8 +108,7 @@ impl Deserializer for RpcOptionalUtxoEntry {
         let verbose_data = deserialize!(Option<RpcOptionalUtxoEntryVerboseData>, reader)?;
 
         let covenant_id = if version > 1 { load!(Option<RpcHash>, reader)? } else { None };
-        let is_static_address = if version > 2 { load!(bool, reader)? } else { false };
-        Ok(Self { amount, script_public_key, block_daa_score, is_coinbase, verbose_data, covenant_id, is_static_address })
+        Ok(Self { amount, script_public_key, block_daa_score, is_coinbase, verbose_data, covenant_id })
     }
 }
 

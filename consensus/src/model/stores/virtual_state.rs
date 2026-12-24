@@ -247,7 +247,7 @@ impl VirtualStores {
         Self {
             state: DbVirtualStateStore::new(db.clone(), lkg_virtual_state),
             utxo_set: DbUtxoSetStore::new(db, utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxoset.into())
-                .with_static_addresses(utxoset_cache_policy, DatabaseStorePrefixes::VirtualStaticAddresses.into()),
+                .with_static_addresses(utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxosetStaticAddresses.into()),
         }
     }
 }

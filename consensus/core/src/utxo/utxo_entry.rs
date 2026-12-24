@@ -94,9 +94,9 @@ struct UtxoEntryHumanReadableRef<'a> {
 /// Binary form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
 /// for a static address. The first two are the bytes of an `Option<Hash>`. Human-readable formats write the
 /// two fields by name instead.
-pub struct CovenantIdTag {
-    pub covenant_id: Option<Hash>,
-    pub is_static_address: bool,
+struct CovenantIdTag {
+    covenant_id: Option<Hash>,
+    is_static_address: bool,
 }
 
 impl Serialize for CovenantIdTag {

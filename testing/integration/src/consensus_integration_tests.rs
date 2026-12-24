@@ -3450,13 +3450,11 @@ async fn static_address_spend_test() {
 /// among the outputs the merged blocks have created and spent so far:
 /// 1. Of two claims of one address in parallel blocks, the one on the selected chain is accepted
 /// 2. A claim in a merged block is accepted when a block merged before it ends the address
-/// 3. An output that one mergeset creates and spends is reported with its mark, whether its address was claimed in
-///    the mergeset or carried into it
 #[tokio::test]
 async fn static_address_mergeset_test() {
     use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
     use kaspa_consensus_core::hashing::covenant_id::static_address;
-    use kaspa_consensus_core::tx::{CovenantBinding, TransactionQueryResult, TransactionType};
+    use kaspa_consensus_core::tx::CovenantBinding;
 
     init_allocator_with_default_settings();
 
@@ -3529,7 +3527,7 @@ async fn static_address_mergeset_test() {
         vec![TransactionOutpoint::new(continue_tx.id(), 0)],
         vec![TransactionOutput::new(continue_tx.outputs[0].value - fee, op_true_spk.clone())],
     );
-    consensus.add_utxo_valid_block_with_parents(31.into(), vec![30.into()], vec![end_tx.clone()]).await.unwrap();
+    consensus.add_utxo_valid_block_with_parents(31.into(), vec![30.into()], vec![end_tx]).await.unwrap();
     assert_eq!(holder(), None);
 
     // The third claims it again from the parent output that is still unspent, which also continues its covenant
@@ -3564,25 +3562,6 @@ async fn static_address_mergeset_test() {
     assert_eq!(consensus.get_sink(), Hash::from(40u64));
     assert_eq!(holder(), Some(last_outpoint));
     assert!(!is_unspent(address_outpoint));
-
-    // The outputs that the mergeset created and spent are reported with their marks. The transaction that ends the
-    // address spends an output which carried it on from before the mergeset. Of the outputs the last two transactions
-    // spend, the first carried the address claimed in the mergeset and the second an ordinary covenant id.
-    let input_marks = |result: &TransactionQueryResult, tx: &Transaction| -> Vec<bool> {
-        let TransactionQueryResult::SignableTransaction(populated_txs) = result else { panic!("expected populated transactions") };
-        let populated_tx = populated_txs.iter().find(|populated_tx| populated_tx.tx.id() == tx.id()).unwrap();
-        populated_tx.entries.iter().map(|entry| entry.as_ref().unwrap().is_static_address).collect()
-    };
-    let result = consensus.get_transactions_by_accepting_block(40.into(), None, TransactionType::SignableTransaction).unwrap();
-    assert_eq!(input_marks(&result, &end_tx), [true]);
-    assert_eq!(input_marks(&result, &pass_tx), [true, false]);
-    assert_eq!(input_marks(&result, &second_pass_tx), [true, false]);
-    let acceptance_data = consensus.get_block_acceptance_data(40.into()).unwrap();
-    let merged_block = acceptance_data.iter().find(|merged_block| merged_block.block_hash == Hash::from(34u64)).unwrap().clone();
-    let result = consensus
-        .get_transactions_by_block_acceptance_data(40.into(), merged_block, None, TransactionType::SignableTransaction)
-        .unwrap();
-    assert_eq!(input_marks(&result, &second_pass_tx), [true, false]);
 
     consensus.shutdown(wait_handles);
 }
