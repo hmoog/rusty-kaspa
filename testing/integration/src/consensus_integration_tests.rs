@@ -3234,9 +3234,10 @@ async fn static_address_activation_test() {
         (tx.tx.unwrap_or_clone(), result)
     };
 
-    // A chain of empty blocks, after which the next block is the last one below the activation DAA score
+    // A chain of empty blocks, after which the next block is the last one below the activation DAA score. The
+    // block above genesis has the DAA score of genesis.
     let mut tip = genesis;
-    for i in 1..BLOCKS_UNTIL_ACTIVATION - 1 {
+    for i in 1..BLOCKS_UNTIL_ACTIVATION {
         let status = consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await;
         assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
         tip = i.into();
@@ -3254,7 +3255,7 @@ async fn static_address_activation_test() {
     );
 
     // One more empty block, and the next block has the activation DAA score: the transaction is accepted
-    let last = Hash::from(BLOCKS_UNTIL_ACTIVATION - 1);
+    let last = Hash::from(BLOCKS_UNTIL_ACTIVATION);
     let status = consensus.add_utxo_valid_block_with_parents(last, vec![tip], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     let (claim_tx, result) = claim();
