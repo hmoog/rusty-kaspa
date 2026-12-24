@@ -1500,6 +1500,10 @@ async fn daemon_static_address_sync_test() {
     )
     .await;
 
+    // The second node holds the UTXO set of the pruning point it synced from, not one it built from genesis
+    let synced_pruning_point = rpc_client2.get_block_dag_info().await.unwrap().pruning_point_hash;
+    assert_ne!(synced_pruning_point, SIMNET_GENESIS.hash, "the second node did not sync from the pruning point");
+
     let resolved = rpc_client2.resolve_static_address(static_address).await.unwrap().expect("the address is carried");
     assert_eq!(TransactionOutpoint::from(resolved.outpoint), carrier_outpoint);
     assert_eq!(UtxoEntry::from(resolved.utxo_entry), carrier_entry);
