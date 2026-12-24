@@ -53,11 +53,9 @@ impl ConsensusMock {
         let spent_entries: Vec<_> = transaction.tx.inputs.iter().map(|x| utxos.remove(&x.previous_outpoint)).collect();
         // Create the new UTXOs
         transaction.tx.outputs.iter().enumerate().for_each(|(i, x)| {
-            // A static address is one the output claims, or one its authorizing input carried
-            let is_static_address = x.covenant.is_some_and(|y| {
-                let authorizing_entry = spent_entries.get(y.authorizing_input as usize).and_then(Option::as_ref);
-                y.is_claim() || authorizing_entry.is_some_and(|entry| entry.static_address() == Some(y.covenant_id))
-            });
+            let is_static_address = x
+                .covenant
+                .is_some_and(|y| y.is_static_address(spent_entries.get(y.authorizing_input as usize).and_then(Option::as_ref)));
             utxos.insert(
                 TransactionOutpoint::new(transaction.id(), i as u32),
                 UtxoEntry::new(

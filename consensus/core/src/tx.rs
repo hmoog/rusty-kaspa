@@ -261,6 +261,12 @@ impl CovenantBinding {
     pub fn is_claim(&self) -> bool {
         self.address_key.is_some()
     }
+
+    /// Returns whether the covenant id of the output is a static address: the output claims it, or continues one
+    /// that `authorizing_entry`, the entry its authorizing input spends, carries.
+    pub fn is_static_address(&self, authorizing_entry: Option<&UtxoEntry>) -> bool {
+        self.is_claim() || authorizing_entry.is_some_and(|entry| entry.static_address() == Some(self.covenant_id))
+    }
 }
 
 /// A genesis covenant group for bulk covenant binding population.
@@ -607,10 +613,10 @@ pub trait VerifiableTransaction {
     /// Returns whether the covenant id of the output at `index` is a static address: the output claims it, or
     /// continues one that its authorizing input carries.
     fn is_static_address_output(&self, index: usize) -> bool {
-        self.outputs().get(index).and_then(|output| output.covenant).is_some_and(|binding| {
-            let authorizing_entry = self.utxo(binding.authorizing_input as usize);
-            binding.is_claim() || authorizing_entry.is_some_and(|entry| entry.static_address() == Some(binding.covenant_id))
-        })
+        self.outputs()
+            .get(index)
+            .and_then(|output| output.covenant)
+            .is_some_and(|binding| binding.is_static_address(self.utxo(binding.authorizing_input as usize)))
     }
 
     fn payload_digest(&self) -> Hash {
