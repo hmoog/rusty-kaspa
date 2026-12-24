@@ -8,14 +8,14 @@ use kaspa_utils::mem_size::MemSizeEstimator;
 use serde::{Deserialize, Serialize};
 
 pub trait ImmutableUtxoDiff {
-    fn added(&self) -> &IndexedUtxoCollection;
-    fn removed(&self) -> &IndexedUtxoCollection;
+    fn added(&self) -> &UtxoCollection;
+    fn removed(&self) -> &UtxoCollection;
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UtxoDiff {
-    pub add: IndexedUtxoCollection,
-    pub remove: IndexedUtxoCollection,
+    pub add: UtxoCollection,
+    pub remove: UtxoCollection,
 }
 
 #[cfg(feature = "mem_size")]
@@ -26,20 +26,20 @@ impl MemSizeEstimator for UtxoDiff {
 }
 
 impl<T: ImmutableUtxoDiff> ImmutableUtxoDiff for &T {
-    fn added(&self) -> &IndexedUtxoCollection {
+    fn added(&self) -> &UtxoCollection {
         (*self).added()
     }
-    fn removed(&self) -> &IndexedUtxoCollection {
+    fn removed(&self) -> &UtxoCollection {
         (*self).removed()
     }
 }
 
 impl ImmutableUtxoDiff for UtxoDiff {
-    fn added(&self) -> &IndexedUtxoCollection {
+    fn added(&self) -> &UtxoCollection {
         &self.add
     }
 
-    fn removed(&self) -> &IndexedUtxoCollection {
+    fn removed(&self) -> &UtxoCollection {
         &self.remove
     }
 }
@@ -55,18 +55,18 @@ impl<'a> ReversedUtxoDiff<'a> {
 }
 
 impl ImmutableUtxoDiff for ReversedUtxoDiff<'_> {
-    fn added(&self) -> &IndexedUtxoCollection {
+    fn added(&self) -> &UtxoCollection {
         &self.inner.remove // Reverse inner
     }
 
-    fn removed(&self) -> &IndexedUtxoCollection {
+    fn removed(&self) -> &UtxoCollection {
         &self.inner.add // Reverse inner
     }
 }
 
 impl UtxoDiff {
     pub fn new(add: UtxoCollection, remove: UtxoCollection) -> Self {
-        Self { add: add.into(), remove: remove.into() }
+        Self { add, remove }
     }
 
     pub fn as_reversed(&self) -> impl ImmutableUtxoDiff + '_ {
@@ -74,7 +74,7 @@ impl UtxoDiff {
     }
 
     pub fn to_reversed(self) -> Self {
-        Self { add: self.remove, remove: self.add }
+        Self::new(self.remove, self.add)
     }
 
     pub fn with_diff(&self, other: &impl ImmutableUtxoDiff) -> UtxoResult<UtxoDiff> {
@@ -101,7 +101,7 @@ impl UtxoDiff {
             return Err(UtxoAlgebraError::DuplicateAddPoint(offending_outpoint));
         }
 
-        let mut intersection = IndexedUtxoCollection::default();
+        let mut intersection = UtxoCollection::default();
 
         // If does not exist neither in `add` nor in `remove` - add to `remove`
         intersection_with_remainder_having_daa_score_in_place(other.removed(), &self.add, &mut intersection, &mut self.remove);
@@ -198,7 +198,7 @@ impl UtxoDiff {
 
         // All utxos in self.add:
         // If they are not in other.add - should be added in result.remove
-        let mut in_both_to_add = IndexedUtxoCollection::default();
+        let mut in_both_to_add = UtxoCollection::default();
         subtraction_with_remainder_having_daa_score_in_place(&self.add, other.added(), &mut result.remove, &mut in_both_to_add);
         // If they are in other.remove - base utxo-set is not the same
         if in_both_to_add.intersects(&self.remove) != in_both_to_add.intersects(other.removed()) {
@@ -647,6 +647,7 @@ mod tests {
     /// The sides of a diff find an entry by the static address it carries, however the diff came to hold it.
     #[test]
     fn test_static_addresses_follow_the_entries() {
+        use crate::utxo::utxo_view::UtxoView;
         use kaspa_hashes::Hash;
 
         let outpoint = |i: u64| TransactionOutpoint::new(Hash::from_u64_word(i), 0);

@@ -1,24 +1,30 @@
 use super::utxo_view::UtxoView;
 use crate::HashMap;
 use crate::tx::*;
+use alloc::vec::Vec;
 use core::ops::Deref;
 use kaspa_hashes::Hash;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-pub type UtxoCollection = HashMap<TransactionOutpoint, UtxoEntry>;
+type Entries = HashMap<TransactionOutpoint, UtxoEntry>;
 
-/// A UTXO collection that also finds the entry that carries a static address.
+/// A collection of UTXO entries by outpoint, which also finds the entry that carries a static address.
 ///
-/// The entries are read as those of a [`UtxoCollection`] and change through the methods of this type, which
-/// keep the static addresses in step with them. It is serialized as the collection of its entries.
+/// The entries are read as those of a map and change through the methods of this type, which keep the static
+/// addresses in step with them. It is serialized as the map of its entries.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
-pub struct IndexedUtxoCollection {
-    entries: UtxoCollection,
+pub struct UtxoCollection {
+    entries: Entries,
     /// The static addresses the entries carry, each with the outpoint of its entry.
     static_addresses: HashMap<Hash, TransactionOutpoint>,
 }
 
-impl IndexedUtxoCollection {
+impl UtxoCollection {
+    /// Returns the entry under the outpoint.
+    pub fn get(&self, outpoint: &TransactionOutpoint) -> Option<&UtxoEntry> {
+        self.entries.get(outpoint)
+    }
+
     /// Inserts the entry under the outpoint and returns the entry it replaces.
     pub fn insert(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> Option<UtxoEntry> {
         let static_address = entry.static_address();
@@ -39,9 +45,11 @@ impl IndexedUtxoCollection {
         Some(removed)
     }
 
-    /// Removes the entries under the outpoints of `other`.
-    pub fn remove_collection(&mut self, other: &UtxoCollection) {
-        for outpoint in other.keys() {
+    /// Keeps the entries for which `keep` returns true.
+    pub fn retain(&mut self, mut keep: impl FnMut(&TransactionOutpoint, &UtxoEntry) -> bool) {
+        let dropped: Vec<_> =
+            self.entries.iter().filter(|&(outpoint, entry)| !keep(outpoint, entry)).map(|(outpoint, _)| *outpoint).collect();
+        for outpoint in &dropped {
             self.remove(outpoint);
         }
     }
@@ -50,11 +58,6 @@ impl IndexedUtxoCollection {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.static_addresses.clear();
-    }
-
-    /// Returns the outpoint of the entry that carries the static address.
-    pub fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        self.static_addresses.get(covenant_id).copied()
     }
 
     /// Returns the static addresses the entries carry, each with the outpoint of its entry.
@@ -72,16 +75,16 @@ impl IndexedUtxoCollection {
     }
 }
 
-impl Deref for IndexedUtxoCollection {
-    type Target = UtxoCollection;
+impl Deref for UtxoCollection {
+    type Target = Entries;
 
-    fn deref(&self) -> &UtxoCollection {
+    fn deref(&self) -> &Entries {
         &self.entries
     }
 }
 
-impl From<UtxoCollection> for IndexedUtxoCollection {
-    fn from(entries: UtxoCollection) -> Self {
+impl From<Entries> for UtxoCollection {
+    fn from(entries: Entries) -> Self {
         let static_addresses = entries
             .iter()
             .filter_map(|(outpoint, entry)| entry.static_address().map(|covenant_id| (covenant_id, *outpoint)))
@@ -90,30 +93,38 @@ impl From<UtxoCollection> for IndexedUtxoCollection {
     }
 }
 
-impl FromIterator<(TransactionOutpoint, UtxoEntry)> for IndexedUtxoCollection {
+impl FromIterator<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
     fn from_iter<I: IntoIterator<Item = (TransactionOutpoint, UtxoEntry)>>(iter: I) -> Self {
-        UtxoCollection::from_iter(iter).into()
+        Entries::from_iter(iter).into()
     }
 }
 
-impl IntoIterator for IndexedUtxoCollection {
+impl Extend<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
+    fn extend<I: IntoIterator<Item = (TransactionOutpoint, UtxoEntry)>>(&mut self, iter: I) {
+        for (outpoint, entry) in iter {
+            self.insert(outpoint, entry);
+        }
+    }
+}
+
+impl IntoIterator for UtxoCollection {
     type Item = (TransactionOutpoint, UtxoEntry);
-    type IntoIter = <UtxoCollection as IntoIterator>::IntoIter;
+    type IntoIter = <Entries as IntoIterator>::IntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter()
     }
 }
 
-impl Serialize for IndexedUtxoCollection {
+impl Serialize for UtxoCollection {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         Serialize::serialize(&self.entries, serializer)
     }
 }
 
-impl<'de> Deserialize<'de> for IndexedUtxoCollection {
+impl<'de> Deserialize<'de> for UtxoCollection {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        <UtxoCollection as Deserialize>::deserialize(deserializer).map(Self::from)
+        Entries::deserialize(deserializer).map(Self::from)
     }
 }
 
@@ -144,8 +155,7 @@ impl UtxoView for UtxoCollection {
     }
 
     fn resolve_static_address(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        // A plain collection is keyed by outpoint only, so the lookup visits its entries
-        self.iter().find(|(_, entry)| entry.static_address() == Some(*covenant_id)).map(|(outpoint, _)| *outpoint)
+        self.static_addresses.get(covenant_id).copied()
     }
 }
 
@@ -220,8 +230,8 @@ impl UtxoCollectionExtensions for UtxoCollection {
 pub(super) fn intersection_with_remainder_having_daa_score_in_place(
     this: &UtxoCollection,
     other: &UtxoCollection,
-    result: &mut IndexedUtxoCollection,
-    remainder: &mut IndexedUtxoCollection,
+    result: &mut UtxoCollection,
+    remainder: &mut UtxoCollection,
 ) {
     for (outpoint, entry) in this.iter() {
         if other.contains_with_daa_score(outpoint, entry.block_daa_score) {
@@ -238,11 +248,7 @@ pub(super) fn intersection_with_remainder_having_daa_score_in_place(
 /// `result    = result ∪ (this ∖ other)`
 ///
 /// where the set operators demand equality also on the DAA score dimension
-pub(super) fn subtraction_having_daa_score_in_place(
-    this: &UtxoCollection,
-    other: &UtxoCollection,
-    result: &mut IndexedUtxoCollection,
-) {
+pub(super) fn subtraction_having_daa_score_in_place(this: &UtxoCollection, other: &UtxoCollection, result: &mut UtxoCollection) {
     for (outpoint, entry) in this.iter() {
         if !other.contains_with_daa_score(outpoint, entry.block_daa_score) {
             result.insert(*outpoint, entry.clone());
@@ -261,8 +267,8 @@ pub(super) fn subtraction_having_daa_score_in_place(
 pub(super) fn subtraction_with_remainder_having_daa_score_in_place(
     this: &UtxoCollection,
     other: &UtxoCollection,
-    result: &mut IndexedUtxoCollection,
-    remainder: &mut IndexedUtxoCollection,
+    result: &mut UtxoCollection,
+    remainder: &mut UtxoCollection,
 ) {
     for (outpoint, entry) in this.iter() {
         if !other.contains_with_daa_score(outpoint, entry.block_daa_score) {

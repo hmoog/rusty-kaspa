@@ -181,7 +181,7 @@ mod tests {
         }
 
         let test_notification = consensus_notification::UtxosChangedNotification::new(
-            Arc::new(UtxoDiff { add: to_add_collection.into(), remove: to_remove_collection.into() }),
+            Arc::new(UtxoDiff { add: to_add_collection, remove: to_remove_collection }),
             Arc::new(generate_random_hashes(rng, 2)),
         );
 
