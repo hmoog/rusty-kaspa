@@ -132,6 +132,14 @@ impl TryFrom<&str> for Prefix {
     }
 }
 
+impl str::FromStr for Prefix {
+    type Err = AddressError;
+
+    fn from_str(prefix: &str) -> Result<Self, Self::Err> {
+        prefix.try_into()
+    }
+}
+
 ///
 ///  Kaspa `Address` version (`PubKey`, `PubKey ECDSA`, `ScriptHash`)
 ///
@@ -159,6 +167,14 @@ impl TryFrom<&str> for Version {
             "ScriptHash" => Ok(Version::ScriptHash),
             _ => Err(AddressError::InvalidVersionString(value.to_string())),
         }
+    }
+}
+
+impl str::FromStr for Version {
+    type Err = AddressError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value.try_into()
     }
 }
 
@@ -317,6 +333,14 @@ impl TryFrom<&str> for Address {
             Some((prefix, payload)) => Self::decode_payload(prefix.try_into()?, payload),
             None => Err(AddressError::MissingPrefix),
         }
+    }
+}
+
+impl str::FromStr for Address {
+    type Err = AddressError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value.try_into()
     }
 }
 
