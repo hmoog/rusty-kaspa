@@ -473,13 +473,100 @@ mod tests {
         }
     }
 
-    /// test_unorphaned_spend_of_static_address_from_block verifies that an orphan whose parent arrives in a block spends
-    /// an entry marked as carrying a static address when the output of the parent continues one, and an entry that
-    /// is not marked when the output continues an ordinary covenant id.
+    /// test_replacement_of_a_spend_and_a_claim verifies that a transaction which spends the output of one mempool
+    /// transaction and claims the address of another conflicts with both: it replaces both where the policy lets a
+    /// transaction replace several, and is refused where the policy forbids a replacement or asks for exactly one.
     #[test]
-    fn test_unorphaned_spend_of_static_address_from_block() {
+    fn test_replacement_of_a_spend_and_a_claim() {
+        for (priority, orphan, rbf_policy) in all_priority_orphan_rbf_policy_combinations() {
+            let consensus = Arc::new(ConsensusMock::new());
+            let mining_manager = default_mining_manager();
+
+            let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
+            let [spender, mut claimer] = [500, 600].map(|funds| {
+                let parent_tx = create_transaction_without_input(vec![funds * SOMPI_PER_KASPA]);
+                let child_tx = create_transaction(&parent_tx, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+                consensus.add_transaction(parent_tx, 1);
+                child_tx
+            });
+            claimer.version = TX_VERSION_STATIC_ADDRESSES;
+            claimer.outputs[0].covenant = Some(claim);
+            claimer.finalize();
+
+            // The replacement spends the output of the first and claims the address of the second, at ten times the fee
+            let mut replacement = spender.clone();
+            replacement.version = TX_VERSION_STATIC_ADDRESSES;
+            replacement.outputs[0].value -= 9 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
+            replacement.outputs[0].covenant = Some(claim);
+            replacement.finalize();
+
+            for transaction in [&spender, &claimer] {
+                let result = mining_manager.validate_and_insert_transaction(
+                    consensus.as_ref(),
+                    transaction.clone(),
+                    priority,
+                    orphan,
+                    RbfPolicy::Forbidden,
+                );
+                assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the transaction");
+            }
+
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                replacement.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            let is_replaced = match rbf_policy {
+                RbfPolicy::Forbidden => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectDoubleSpendInMempool(spender.inputs[0].previous_outpoint, spender.id())),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second spend of the output"
+                    );
+                    false
+                }
+                RbfPolicy::Allowed => {
+                    assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) both should be replaced: {result:?}");
+                    true
+                }
+                RbfPolicy::Mandatory => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectRbfTooManyDoubleSpendingTransactions),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should count the spend and the claim as two conflicts"
+                    );
+                    false
+                }
+            };
+            for (transaction, is_expected) in [(&spender, !is_replaced), (&claimer, !is_replaced), (&replacement, is_replaced)] {
+                assert_eq!(
+                    mining_manager.get_transaction(&transaction.id(), TransactionQuery::All).is_some(),
+                    is_expected,
+                    "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should hold both transactions or their replacement"
+                );
+            }
+        }
+    }
+
+    /// test_spend_of_static_address_from_new_parent verifies that a transaction spends an entry marked as carrying a
+    /// static address when the output of its parent continues one, and an entry that is not marked when the output
+    /// continues an ordinary covenant id: for a parent that arrives after it, in a block or in the mempool, and for a
+    /// parent that is in the mempool before it.
+    #[test]
+    fn test_spend_of_static_address_from_new_parent() {
+        #[derive(Debug, Clone, Copy)]
+        enum ParentArrival {
+            InBlockAfterChild,
+            InMempoolAfterChild,
+            InMempoolBeforeChild,
+        }
+
         let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
-        for (binding, is_static_address) in [(claim, true), (CovenantBinding::new(0, claim.covenant_id), false)] {
+        let bindings = [(claim, true), (CovenantBinding::new(0, claim.covenant_id), false)];
+        let arrivals = [ParentArrival::InBlockAfterChild, ParentArrival::InMempoolAfterChild, ParentArrival::InMempoolBeforeChild];
+        for ((binding, is_static_address), parent_arrival) in bindings.into_iter().cartesian_product(arrivals) {
             let consensus = Arc::new(ConsensusMock::new());
             let mining_manager = default_mining_manager();
 
@@ -491,7 +578,7 @@ mod tests {
             first_tx.finalize();
             consensus.add_transaction(first_tx.clone(), 1);
 
-            // A transaction passes the covenant id to its output, which an orphan spends
+            // A transaction passes the covenant id to its output, which a child spends
             let continue_id = |parent: &Transaction| {
                 let mut tx = create_transaction(parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
                 tx.version = TX_VERSION_STATIC_ADDRESSES;
@@ -500,29 +587,43 @@ mod tests {
                 tx
             };
             let parent = continue_id(&first_tx);
-            let orphan = continue_id(&parent);
-            let result = mining_manager.validate_and_insert_transaction(
-                consensus.as_ref(),
-                orphan.clone(),
-                Priority::Low,
-                Orphan::Allowed,
-                RbfPolicy::Forbidden,
-            );
-            assert!(result.is_ok(), "the mempool should keep the orphan");
+            let child = continue_id(&parent);
+            let insert = |transaction: &Transaction| {
+                let result = mining_manager.validate_and_insert_transaction(
+                    consensus.as_ref(),
+                    transaction.clone(),
+                    Priority::Low,
+                    Orphan::Allowed,
+                    RbfPolicy::Forbidden,
+                );
+                assert!(result.is_ok(), "({parent_arrival:?}) the mempool should keep the transaction");
+            };
+            match parent_arrival {
+                ParentArrival::InBlockAfterChild => {
+                    insert(&child);
+                    // A block brings the parent, whose output the consensus now knows as one that carries the covenant id
+                    consensus.add_transaction(parent.clone(), 1);
+                    let block_transactions = build_block_transactions(once(&parent));
+                    let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+                    assert!(result.is_ok(), "the mempool should handle the block");
+                }
+                ParentArrival::InMempoolAfterChild => {
+                    insert(&child);
+                    insert(&parent);
+                }
+                ParentArrival::InMempoolBeforeChild => {
+                    insert(&parent);
+                    insert(&child);
+                }
+            }
 
-            // A block brings the parent, whose output the consensus now knows as one that carries the covenant id
-            consensus.add_transaction(parent.clone(), 1);
-            let block_transactions = build_block_transactions(once(&parent));
-            let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
-            assert!(result.is_ok(), "the mempool should handle the block");
-
-            let unorphaned = mining_manager
-                .get_transaction(&orphan.id(), TransactionQuery::TransactionsOnly)
-                .expect("the orphan should be in the mempool once its parent arrived in a block");
+            let child = mining_manager
+                .get_transaction(&child.id(), TransactionQuery::TransactionsOnly)
+                .expect("the child should be in the mempool once its parent arrived");
             assert_eq!(
-                unorphaned.entries[0].as_ref().expect("the entry of the parent output").is_static_address,
+                child.entries[0].as_ref().expect("the entry of the parent output").is_static_address,
                 is_static_address,
-                "the entry of an output should be marked if and only if it continues a static address"
+                "({parent_arrival:?}) the entry of an output should be marked if and only if it continues a static address"
             );
         }
     }

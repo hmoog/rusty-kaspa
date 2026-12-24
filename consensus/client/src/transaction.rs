@@ -648,4 +648,24 @@ mod tests {
             assert_eq!(inner.inputs[0].get_sig_op_count(), 1);
         }
     }
+
+    #[wasm_bindgen_test]
+    fn json_roundtrip_keeps_the_address_key() {
+        use kaspa_hashes::Hash;
+
+        let json = r#"{"id":"0000000000000000000000000000000000000000000000000000000000000000","version":2,"inputs":[{"transactionId":"0101010101010101010101010101010101010101010101010101010101010101","index":0,"sequence":0,"sigOpCount":0,"computeBudget":1,"signatureScript":"01","utxo":{"amount":1,"scriptPublicKey":"000001","blockDaaScore":0,"isCoinbase":false}}],"outputs":[{"value":1,"scriptPublicKey":"000001","covenant":{"authorizingInput":0,"covenantId":"abababababababababababababababababababababababababababababababab","addressKey":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}],"subnetworkId":"0000000000000000000000000000000000000000","lockTime":0,"gas":0,"mass":1,"payload":""}"#;
+
+        let tx = Transaction::deserialize_from_json(json).expect("txv2 JSON should deserialize");
+        let from_json = Transaction::deserialize_from_json(&tx.serialize_to_json().expect("the transaction should serialize"))
+            .expect("JSON should deserialize");
+        let from_safe_json =
+            Transaction::deserialize_from_safe_json(&tx.serialize_to_json_safe().expect("the transaction should serialize"))
+                .expect("safe JSON should deserialize");
+
+        for tx in [tx, from_json, from_safe_json] {
+            let covenant = tx.inner().outputs[0].get_covenant().expect("the output should carry its binding");
+            assert_eq!(covenant.get_covenant_id(), Hash::from_bytes([0xab; 32]));
+            assert_eq!(covenant.get_address_key(), Some(Hash::from_bytes([0xcd; 32])));
+        }
+    }
 }

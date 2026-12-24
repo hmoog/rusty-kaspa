@@ -608,6 +608,16 @@ mod tests {
         assert!(CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos.clone())).is_ok());
         let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, marked(utxos)));
         assert_eq!(result, Err(CovenantsError::MultipleStaticAddressSuccessors(covenant_id, 2)));
+
+        // A static address grants addresses of its own, next to the one output it passes to
+        let bindings = vec![
+            CovenantBinding::new(0, covenant_id),
+            CovenantBinding::claim(0, covenant_id, 9u64.into()),
+            CovenantBinding::claim(0, covenant_id, 10u64.into()),
+        ];
+        let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], bindings);
+        let ctx = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, marked(utxos))).unwrap();
+        assert_eq!(ctx.num_auth_claims(0), 2);
     }
 
     #[test]

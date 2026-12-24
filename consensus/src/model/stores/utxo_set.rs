@@ -228,6 +228,7 @@ impl UtxoSetStore for DbUtxoSetStore {
 mod tests {
     use super::*;
     use itertools::Itertools;
+    use kaspa_database::{create_temp_db, prelude::ConnBuilder, registry::DatabaseStorePrefixes};
 
     #[test]
     fn test_utxo_key_conversion() {
@@ -240,5 +241,45 @@ mod tests {
             assert_eq!(outpoint, key.into());
             assert_eq!(key.0.to_vec(), tx_id.as_bytes().iter().copied().chain(index.to_le_bytes().iter().copied()).collect_vec());
         });
+    }
+
+    /// The index by static address follows the set through every way of writing to it.
+    #[test]
+    fn test_static_addresses_follow_the_set() {
+        fn diff(added: Vec<(TransactionOutpoint, UtxoEntry)>, removed: Vec<(TransactionOutpoint, UtxoEntry)>) -> UtxoDiff {
+            UtxoDiff::new(added.into_iter().collect(), removed.into_iter().collect())
+        }
+
+        let (_lifetime, db) = create_temp_db!(ConnBuilder::default().with_files_limit(10));
+        let mut store = DbUtxoSetStore::new(db.clone(), CachePolicy::Count(10), DatabaseStorePrefixes::VirtualUtxoset.into())
+            .with_static_addresses(CachePolicy::Count(10), DatabaseStorePrefixes::VirtualUtxosetStaticAddresses.into());
+        let address = Hash::from_u64_word(7);
+        let outpoint = |index: u32| TransactionOutpoint::new(1.into(), index);
+        let ordinary = UtxoEntry::new(10, Default::default(), 0, false, Some(address));
+        let carrying = ordinary.clone().with_static_address(true);
+
+        // A diff adds an output that carries the address, next to one that carries the covenant id as an ordinary one
+        store.write_diff(&diff(vec![(outpoint(0), carrying.clone()), (outpoint(1), ordinary.clone())], vec![])).unwrap();
+        assert_eq!(store.resolve_static_address(&address), Some(outpoint(0)));
+
+        // A diff passes the address from one output to the next
+        store.write_diff(&diff(vec![(outpoint(2), carrying.clone())], vec![(outpoint(0), carrying.clone())])).unwrap();
+        assert_eq!(store.resolve_static_address(&address), Some(outpoint(2)));
+
+        // A diff written as part of a batch ends the address
+        let mut batch = WriteBatch::default();
+        store.write_diff_batch(&mut batch, &diff(vec![], vec![(outpoint(2), carrying.clone())])).unwrap();
+        db.write(batch).unwrap();
+        assert_eq!(store.resolve_static_address(&address), None);
+
+        // Entries are written by themselves
+        store.write_many(&[(outpoint(3), carrying.clone())]).unwrap();
+        assert_eq!(store.resolve_static_address(&address), Some(outpoint(3)));
+
+        // Clearing the set clears the index, and an import of entries builds it
+        store.clear().unwrap();
+        assert_eq!(store.resolve_static_address(&address), None);
+        store.write_from_iterator_without_cache([(outpoint(4), Arc::new(carrying)), (outpoint(5), Arc::new(ordinary))]).unwrap();
+        assert_eq!(store.resolve_static_address(&address), Some(outpoint(4)));
     }
 }
