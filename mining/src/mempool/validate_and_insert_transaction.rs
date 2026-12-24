@@ -186,7 +186,8 @@ impl Mempool {
                         if orphan.mtx.entries[i].is_none() {
                             // A parent in the pool has the entries of its inputs, so the entry is marked as the UTXO set
                             // will mark it. A parent from a block comes without them: the entry is marked if the output
-                            // claims its address, and the mining manager marks an output that continues one.
+                            // claims its address, and the mining manager marks an output that continues one when the
+                            // orphan leaves the pool.
                             let is_static_address = match self.transaction_pool.get(&transaction_id) {
                                 Some(parent) => parent.mtx.as_verifiable().is_static_address_output(outpoint.index as usize),
                                 None => output.covenant.is_some_and(|binding| binding.is_claim()),

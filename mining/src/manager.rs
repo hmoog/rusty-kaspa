@@ -29,6 +29,7 @@ use kaspa_consensus_core::{
     },
     block::{BlockTemplate, TemplateBuildMode, TemplateTransactionSelector},
     coinbase::MinerData,
+    constants::UNACCEPTED_DAA_SCORE,
     errors::{block::RuleError as BlockRuleError, tx::TxRuleError},
     mass::{BlockLaneLimits, BlockMassLimits},
     tx::{MutableTransaction, Transaction, TransactionId},
@@ -358,6 +359,7 @@ impl MiningManager {
             // MempoolTransaction into 2 distinct vectors holding respectively the needed MutableTransaction and Priority.
             let (mut transactions, priorities): (Vec<MutableTransaction>, Vec<Priority>) =
                 incoming_transactions.into_iter().map(|x| (x.mtx, x.priority)).unzip();
+            Self::mark_static_addresses(consensus, &mut transactions);
 
             // no lock on mempool
             // We process the transactions by chunks of max block mass to prevent locking the virtual processor for too long.
@@ -614,32 +616,28 @@ impl MiningManager {
         // write lock on mempool
         let unorphaned_transactions = self.mempool.write().handle_new_block_transactions(block_daa_score, block_transactions)?;
 
-        // no lock on mempool
-        let unorphaned_transactions = Self::mark_static_addresses(consensus, unorphaned_transactions);
-
         // alternate no & write lock on mempool
         let accepted_transactions = self.validate_and_insert_unorphaned_transactions(consensus, unorphaned_transactions);
 
         Ok(accepted_transactions)
     }
 
-    /// Marks the entries that carry a static address in transactions which a block unorphaned. A transaction of a
-    /// block comes without the entries of its inputs, so the virtual UTXO set tells which of its outputs continue a
-    /// static address.
-    fn mark_static_addresses(consensus: &dyn ConsensusApi, mut transactions: Vec<MempoolTransaction>) -> Vec<MempoolTransaction> {
-        for transaction in transactions.iter_mut() {
-            let mtx = &mut transaction.mtx;
+    /// Marks the entries that carry a static address in transactions that left the orphan pool. The pool builds the
+    /// entry of an output from its transaction, and a transaction of a block comes without the entries of its inputs,
+    /// so the virtual UTXO set tells which of its outputs continue a static address.
+    fn mark_static_addresses(consensus: &dyn ConsensusApi, transactions: &mut [MutableTransaction]) {
+        for mtx in transactions.iter_mut() {
             for (input, entry) in mtx.tx.inputs.iter().zip(mtx.entries.iter_mut()) {
                 if let Some(entry) = entry
                     && let Some(covenant_id) = entry.covenant_id
                     && !entry.is_static_address
+                    && entry.block_daa_score == UNACCEPTED_DAA_SCORE
                 {
                     entry.is_static_address =
                         consensus.resolve_static_address(covenant_id).is_some_and(|(outpoint, _)| outpoint == input.previous_outpoint);
                 }
             }
         }
-        transactions
     }
 
     pub fn expire_low_priority_transactions(&self, consensus: &dyn ConsensusApi) {

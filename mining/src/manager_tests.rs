@@ -552,20 +552,27 @@ mod tests {
 
     /// test_spend_of_static_address_from_new_parent verifies that a transaction spends an entry marked as carrying a
     /// static address when the output of its parent continues one, and an entry that is not marked when the output
-    /// continues an ordinary covenant id: for a parent that arrives after it, in a block or in the mempool, and for a
-    /// parent that is in the mempool before it.
+    /// continues an ordinary covenant id: for a parent that arrives after it, in a block or in the mempool, for a
+    /// parent in a block that arrives while the transaction still waits for another parent, and for a parent that is
+    /// in the mempool before it.
     #[test]
     fn test_spend_of_static_address_from_new_parent() {
         #[derive(Debug, Clone, Copy)]
         enum ParentArrival {
             LaterInBlock,
+            LaterInBlockBeforeOtherParent,
             LaterInMempool,
             AlreadyInMempool,
         }
 
         let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
         let bindings = [(claim, true), (CovenantBinding::new(0, claim.covenant_id), false)];
-        let arrivals = [ParentArrival::LaterInBlock, ParentArrival::LaterInMempool, ParentArrival::AlreadyInMempool];
+        let arrivals = [
+            ParentArrival::LaterInBlock,
+            ParentArrival::LaterInBlockBeforeOtherParent,
+            ParentArrival::LaterInMempool,
+            ParentArrival::AlreadyInMempool,
+        ];
         for ((binding, is_static_address), parent_arrival) in bindings.into_iter().cartesian_product(arrivals) {
             let consensus = Arc::new(ConsensusMock::new());
             let mining_manager = default_mining_manager();
@@ -587,7 +594,16 @@ mod tests {
                 tx
             };
             let parent = continue_id(&first_tx);
-            let child = continue_id(&parent);
+            let mut child = continue_id(&parent);
+
+            // A parent without a covenant id, which one of the children spends as its second input
+            let funding_tx = create_transaction_without_input(vec![600 * SOMPI_PER_KASPA]);
+            consensus.add_transaction(funding_tx.clone(), 1);
+            let other_parent = create_transaction(&funding_tx, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+            if matches!(parent_arrival, ParentArrival::LaterInBlockBeforeOtherParent) {
+                child.inputs.push(create_transaction(&other_parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE).inputs.remove(0));
+                child.finalize();
+            }
             let insert = |transaction: &Transaction| {
                 let result = mining_manager.validate_and_insert_transaction(
                     consensus.as_ref(),
@@ -606,6 +622,15 @@ mod tests {
                     let block_transactions = build_block_transactions(once(&parent));
                     let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
                     assert!(result.is_ok(), "the mempool should handle the block");
+                }
+                ParentArrival::LaterInBlockBeforeOtherParent => {
+                    insert(&child);
+                    // A block brings the parent that passes the covenant id on, and the child waits for its other parent
+                    consensus.add_transaction(parent.clone(), 1);
+                    let block_transactions = build_block_transactions(once(&parent));
+                    let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+                    assert!(result.is_ok(), "the mempool should handle the block");
+                    insert(&other_parent);
                 }
                 ParentArrival::LaterInMempool => {
                     insert(&child);
