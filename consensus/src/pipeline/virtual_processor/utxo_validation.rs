@@ -373,13 +373,13 @@ impl VirtualStateProcessor {
             SeqCommitAccessor::new(selected_parent, &self.reachability_service, &self.headers_store, self.finality_depth);
         let res = self.transaction_validator.validate_populated_transaction_and_get_fee(
             &populated_tx,
+            utxo_view,
             pov_daa_score,
             block_daa_score,
             flags,
             None,
             Some(&seq_commit_accessor),
         );
-        let res = res.and_then(|calculated_fee| Self::check_covenant_claims(&populated_tx, utxo_view).map(|()| calculated_fee));
         match res {
             Ok(calculated_fee) => Ok(ValidatedTransaction::new(populated_tx, calculated_fee)),
             Err(tx_rule_error) => {
@@ -447,23 +447,15 @@ impl VirtualStateProcessor {
 
         let calculated_fee = self.transaction_validator.validate_populated_transaction_and_get_fee(
             &mutable_tx.as_verifiable(),
+            utxo_view,
             pov_daa_score,
             pov_daa_score,
             TxValidationFlags::SkipMassCheck, // we can skip the mass check since we just set it
             mass_and_feerate_threshold,
             Some(&seq_commit_accessor),
         )?;
-        Self::check_covenant_claims(&mutable_tx.as_verifiable(), utxo_view)?;
         mutable_tx.calculated_fee = Some(calculated_fee);
         Ok(())
-    }
-
-    /// Checks that no unspent output carries a static address the transaction claims.
-    fn check_covenant_claims(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
-        match tx.tx().claimed_static_addresses().find(|covenant_id| utxo_view.resolve_static_address(covenant_id).is_some()) {
-            Some(covenant_id) => Err(TxRuleError::StaticAddressAlreadyClaimed(covenant_id)),
-            None => Ok(()),
-        }
     }
 
     // =========================================================================
