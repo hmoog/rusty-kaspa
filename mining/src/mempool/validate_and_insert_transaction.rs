@@ -172,7 +172,6 @@ impl Mempool {
     /// transaction has been accepted.
     pub(crate) fn get_unorphaned_transactions_after_accepted_transaction(
         &mut self,
-        consensus: &dyn ConsensusApi,
         transaction: &Transaction,
     ) -> Vec<MempoolTransaction> {
         let mut unorphaned_transactions = Vec::new();
@@ -185,16 +184,12 @@ impl Mempool {
                 for (i, input) in orphan.mtx.tx.inputs.iter().enumerate() {
                     if input.previous_outpoint == outpoint {
                         if orphan.mtx.entries[i].is_none() {
-                            // A transaction the pool holds has its input entries, so the entry is marked as the UTXO
-                            // set will mark it. Any other transaction comes from a block: its output claims the id, or
-                            // continues a covenant id the virtual UTXO set knows as a static address. The set knows a
-                            // static address for as long as an output carries it, which this output or the input it
-                            // continues does while the orphan can still become valid.
+                            // A parent in the pool has the entries of its inputs, so the entry is marked as the UTXO set
+                            // will mark it. A parent from a block comes without them: the entry is marked if the output
+                            // claims its address, and the mining manager marks an output that continues one.
                             let is_static_address = match self.transaction_pool.get(&transaction_id) {
                                 Some(parent) => parent.mtx.as_verifiable().is_static_address_output(outpoint.index as usize),
-                                None => output.covenant.is_some_and(|binding| {
-                                    binding.is_claim() || consensus.get_virtual_static_address_outpoint(binding.covenant_id).is_some()
-                                }),
+                                None => output.covenant.is_some_and(|binding| binding.is_claim()),
                             };
                             let entry = UtxoEntry::new(
                                 output.value,

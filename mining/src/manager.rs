@@ -324,8 +324,7 @@ impl MiningManager {
         let mut mempool = self.mempool.write();
         match mempool.post_validate_and_insert_transaction(consensus, validation_result, transaction, priority, orphan, rbf_policy)? {
             TransactionPostValidation { removed, accepted: Some(accepted_transaction) } => {
-                let unorphaned_transactions =
-                    mempool.get_unorphaned_transactions_after_accepted_transaction(consensus, &accepted_transaction);
+                let unorphaned_transactions = mempool.get_unorphaned_transactions_after_accepted_transaction(&accepted_transaction);
                 drop(mempool);
 
                 // The capacity used here may be exceeded since accepted unorphaned transaction may themselves unorphan other transactions.
@@ -395,7 +394,7 @@ impl MiningManager {
                         Ok(TransactionPostValidation { removed: _, accepted: Some(accepted_transaction) }) => {
                             accepted_transactions.push(accepted_transaction.clone());
                             self.counters.increase_tx_counts(1, priority);
-                            mempool.get_unorphaned_transactions_after_accepted_transaction(consensus, &accepted_transaction)
+                            mempool.get_unorphaned_transactions_after_accepted_transaction(&accepted_transaction)
                         }
                         Ok(TransactionPostValidation { removed: _, accepted: None }) => vec![],
                         Err(err) => {
@@ -504,7 +503,7 @@ impl MiningManager {
                     Ok(TransactionPostValidation { removed: _, accepted: Some(accepted_transaction) }) => {
                         insert_results.push(Ok(accepted_transaction.clone()));
                         self.counters.increase_tx_counts(1, priority);
-                        mempool.get_unorphaned_transactions_after_accepted_transaction(consensus, &accepted_transaction)
+                        mempool.get_unorphaned_transactions_after_accepted_transaction(&accepted_transaction)
                     }
                     Ok(TransactionPostValidation { removed: _, accepted: None }) | Err(RuleError::RejectDuplicate(_)) => {
                         // Either orphaned or already existing in the mempool
@@ -613,13 +612,34 @@ impl MiningManager {
         // problem of the internal implementation and unrelated to the caller
 
         // write lock on mempool
-        let unorphaned_transactions =
-            self.mempool.write().handle_new_block_transactions(consensus, block_daa_score, block_transactions)?;
+        let unorphaned_transactions = self.mempool.write().handle_new_block_transactions(block_daa_score, block_transactions)?;
+
+        // no lock on mempool
+        let unorphaned_transactions = Self::mark_static_addresses(consensus, unorphaned_transactions);
 
         // alternate no & write lock on mempool
         let accepted_transactions = self.validate_and_insert_unorphaned_transactions(consensus, unorphaned_transactions);
 
         Ok(accepted_transactions)
+    }
+
+    /// Marks the entries that carry a static address in transactions which a block unorphaned. A transaction of a
+    /// block comes without the entries of its inputs, so the virtual UTXO set tells which of its outputs continue a
+    /// static address.
+    fn mark_static_addresses(consensus: &dyn ConsensusApi, mut transactions: Vec<MempoolTransaction>) -> Vec<MempoolTransaction> {
+        for transaction in transactions.iter_mut() {
+            let mtx = &mut transaction.mtx;
+            for (input, entry) in mtx.tx.inputs.iter().zip(mtx.entries.iter_mut()) {
+                if let Some(entry) = entry
+                    && let Some(covenant_id) = entry.covenant_id
+                    && !entry.is_static_address
+                {
+                    entry.is_static_address =
+                        consensus.get_virtual_static_address_outpoint(covenant_id) == Some(input.previous_outpoint);
+                }
+            }
+        }
+        transactions
     }
 
     pub fn expire_low_priority_transactions(&self, consensus: &dyn ConsensusApi) {
