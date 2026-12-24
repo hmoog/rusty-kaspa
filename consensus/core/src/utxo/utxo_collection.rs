@@ -6,15 +6,13 @@ use core::ops::Deref;
 use kaspa_hashes::Hash;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-type Entries = HashMap<TransactionOutpoint, UtxoEntry>;
-
 /// A collection of UTXO entries by outpoint, which also finds the entry that carries a static address.
 ///
 /// The entries are read as those of a map and change through the methods of this type, which keep the static
 /// addresses in step with them. It is serialized as the map of its entries.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct UtxoCollection {
-    entries: Entries,
+    entries: HashMap<TransactionOutpoint, UtxoEntry>,
     /// The static addresses the entries carry, each with the outpoint of its entry.
     static_addresses: HashMap<Hash, TransactionOutpoint>,
 }
@@ -76,15 +74,15 @@ impl UtxoCollection {
 }
 
 impl Deref for UtxoCollection {
-    type Target = Entries;
+    type Target = HashMap<TransactionOutpoint, UtxoEntry>;
 
-    fn deref(&self) -> &Entries {
+    fn deref(&self) -> &Self::Target {
         &self.entries
     }
 }
 
-impl From<Entries> for UtxoCollection {
-    fn from(entries: Entries) -> Self {
+impl From<HashMap<TransactionOutpoint, UtxoEntry>> for UtxoCollection {
+    fn from(entries: HashMap<TransactionOutpoint, UtxoEntry>) -> Self {
         let static_addresses = entries
             .iter()
             .filter_map(|(outpoint, entry)| entry.static_address().map(|covenant_id| (covenant_id, *outpoint)))
@@ -95,7 +93,7 @@ impl From<Entries> for UtxoCollection {
 
 impl FromIterator<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
     fn from_iter<I: IntoIterator<Item = (TransactionOutpoint, UtxoEntry)>>(iter: I) -> Self {
-        Entries::from_iter(iter).into()
+        iter.into_iter().collect::<HashMap<_, _>>().into()
     }
 }
 
@@ -109,7 +107,7 @@ impl Extend<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
 
 impl IntoIterator for UtxoCollection {
     type Item = (TransactionOutpoint, UtxoEntry);
-    type IntoIter = <Entries as IntoIterator>::IntoIter;
+    type IntoIter = <HashMap<TransactionOutpoint, UtxoEntry> as IntoIterator>::IntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
         self.entries.into_iter()
@@ -124,7 +122,7 @@ impl Serialize for UtxoCollection {
 
 impl<'de> Deserialize<'de> for UtxoCollection {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Entries::deserialize(deserializer).map(Self::from)
+        <HashMap<TransactionOutpoint, UtxoEntry>>::deserialize(deserializer).map(Self::from)
     }
 }
 
