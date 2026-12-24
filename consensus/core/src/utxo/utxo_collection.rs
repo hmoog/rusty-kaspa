@@ -61,7 +61,7 @@ impl UtxoCollection {
     }
 
     /// Returns the static addresses the entries carry, each with the outpoint of its entry.
-    pub fn static_addresses(&self) -> impl Iterator<Item = (Hash, TransactionOutpoint)> + Clone + '_ {
+    pub fn static_addresses(&self) -> impl ExactSizeIterator<Item = (Hash, TransactionOutpoint)> + Clone + '_ {
         self.static_addresses.iter().map(|(covenant_id, outpoint)| (*covenant_id, *outpoint))
     }
 

@@ -21,7 +21,10 @@ pub struct UtxoDiff {
 #[cfg(feature = "mem_size")]
 impl MemSizeEstimator for UtxoDiff {
     fn estimate_mem_bytes(&self) -> usize {
-        size_of::<Self>() + (self.add.len() + self.remove.len()) * (size_of::<TransactionOutpoint>() + size_of::<UtxoEntry>())
+        size_of::<Self>()
+            + (self.add.len() + self.remove.len()) * (size_of::<TransactionOutpoint>() + size_of::<UtxoEntry>())
+            + (self.add.static_addresses().len() + self.remove.static_addresses().len())
+                * (size_of::<kaspa_hashes::Hash>() + size_of::<TransactionOutpoint>())
     }
 }
 
