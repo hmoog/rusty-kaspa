@@ -152,7 +152,7 @@ fn get_utxos_by_covenant_ids_response_preserves_entries_and_roundtrips_cursor() 
     let entry = RpcUtxosByCovenantIdsEntry {
         address: None,
         outpoint,
-        utxo_entry: RpcUtxoEntry::new(42, script_public_key.clone(), 7, true, Some(covenant_id)),
+        utxo_entry: RpcUtxoEntry::new(42, script_public_key.clone(), 7, true, Some(covenant_id)).with_static_address(true),
     };
     let cursor = RpcGetUtxosByCovenantIdsCursor::new(covenant_id, 7, script_public_key.clone(), outpoint);
     let response =
@@ -170,6 +170,7 @@ fn get_utxos_by_covenant_ids_response_preserves_entries_and_roundtrips_cursor() 
     assert_eq!(entry.utxo.block_daa_score, 7);
     assert!(entry.utxo.is_coinbase);
     assert_eq!(entry.utxo.covenant_id, Some(covenant_id));
+    assert!(entry.utxo.is_static_address);
 
     let js_cursor = Reflect::get(&value, &JsValue::from_str("nextCursor")).unwrap();
     let keys = Object::keys(&Object::from(js_cursor.clone())).join(",").as_string().unwrap();

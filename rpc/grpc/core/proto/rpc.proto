@@ -102,6 +102,7 @@ message RpcUtxoEntry {
   bool isCoinbase = 4;
   RpcUtxoEntryVerboseData verboseData = 5;
   string covenant_id = 6;
+  bool isStaticAddress = 7;
 }
 
 message RpcUtxoEntryVerboseData {
@@ -1152,6 +1153,7 @@ message RpcOptionalUtxoEntry {
   optional bool isCoinbase = 5;
   optional RpcOptionalUtxoEntryVerboseData verboseData = 6;
   optional string CovenantId = 7;
+  optional bool isStaticAddress = 8;
 }
 
 message RpcOptionalTransactionInputVerboseData {

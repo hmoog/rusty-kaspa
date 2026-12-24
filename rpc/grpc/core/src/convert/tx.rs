@@ -107,6 +107,7 @@ from!(item: &kaspa_rpc_core::RpcUtxoEntry, protowire::RpcUtxoEntry, {
         is_coinbase: item.is_coinbase,
         verbose_data: None,
         covenant_id: item.covenant_id.map(|x| x.to_string()).unwrap_or_default(),
+        is_static_address: item.is_static_address,
 
     }
 });
@@ -119,6 +120,7 @@ from!(item: &kaspa_rpc_core::RpcOptionalUtxoEntry, protowire::RpcUtxoEntry, {
         is_coinbase: item.is_coinbase.unwrap_or_default(),
         verbose_data: item.verbose_data.as_ref().map(|x| x.into()),
         covenant_id: item.covenant_id.map(|x| x.to_string()).unwrap_or_default(),
+        is_static_address: item.is_static_address,
     }
 });
 
@@ -340,7 +342,8 @@ try_from!(item: &protowire::RpcUtxoEntry, kaspa_rpc_core::RpcUtxoEntry, {
             None
         } else {
             Some(RpcHash::from_str(&item.covenant_id)?)
-        }
+        },
+        is_static_address: item.is_static_address,
     }
 });
 
@@ -359,7 +362,8 @@ try_from!(item: &protowire::RpcUtxoEntry, kaspa_rpc_core::RpcOptionalUtxoEntry, 
             None
         } else {
             Some(RpcHash::from_str(&item.covenant_id)?)
-        }
+        },
+        is_static_address: item.is_static_address,
     }
 });
 
@@ -541,6 +545,7 @@ mod tests {
                 block_daa_score: 7,
                 is_coinbase: false,
                 covenant_id: Some(kaspa_consensus_core::Hash::from_bytes([2; 32])),
+                is_static_address: true,
             },
         };
         let protowire: protowire::RpcUtxosByCovenantIdsEntry = (&entry).into();

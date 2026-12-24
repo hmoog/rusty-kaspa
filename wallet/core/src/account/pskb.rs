@@ -331,6 +331,7 @@ pub fn pskt_to_pending_transaction(
                             block_daa_score: ue.block_daa_score,
                             is_coinbase: ue.is_coinbase,
                             covenant_id: ue.covenant_id,
+                            is_static_address: ue.is_static_address,
                         }),
                     },
                     ue.amount,

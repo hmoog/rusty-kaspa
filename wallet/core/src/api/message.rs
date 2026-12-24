@@ -583,6 +583,8 @@ pub struct UtxoEntryWrapper {
     pub is_coinbase: bool,
 
     pub covenant_id: Option<Hash>, // todo check if its stored somewhere and causes errors during borsh deserialization
+    #[serde(default)]
+    pub is_static_address: bool,
 }
 impl UtxoEntryWrapper {
     pub fn to_js_object(&self) -> Result<js_sys::Object> {
@@ -601,6 +603,7 @@ impl UtxoEntryWrapper {
         obj.set("blockDaaScore", &self.block_daa_score.to_string().into())?;
         obj.set("isCoinbase", &self.is_coinbase.into())?;
         obj.set("covenantId", &self.covenant_id.map(|h| h.to_string()).unwrap_or_default().into())?;
+        obj.set("isStaticAddress", &self.is_static_address.into())?;
 
         Ok(obj)
     }
@@ -635,6 +638,7 @@ impl From<UtxoEntryWrapper> for UtxoEntry {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
+            is_static_address: entry.is_static_address,
         }
     }
 }
@@ -649,6 +653,7 @@ impl From<UtxoEntry> for UtxoEntryWrapper {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
+            is_static_address: entry.is_static_address,
         }
     }
 }

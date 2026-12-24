@@ -1,11 +1,13 @@
 use kaspa_consensus_core::{
     BlockHashMap,
     tx::{ScriptPublicKey, TransactionOutpoint, UtxoEntry},
+    utxo::utxo_entry::CovenantIdTag,
 };
 use kaspa_hashes::Hash;
 use kaspa_utils::mem_size::MemSizeEstimator;
 use serde::de::{Error as DeError, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
 use std::sync::Arc;
@@ -174,17 +176,25 @@ pub type BalanceByScriptPublicKey = HashMap<ScriptPublicKey, u64>;
 // This utxo structure can be utilized in the utxoindex, since utxos are implicitly key'd via its script public key (and outpoint) at all times.
 // furthermore, the daa_score is also added to the key (for range queries) and thus is removed from the value as well. This results in a more compact representation of the utxo entry, which is more suitable for storage in the utxoindex.
 /// A compacted form of [`UtxoEntry`] without reference to [`ScriptPublicKey`] or [`TransactionOutpoint`]
-#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompactUtxoEntry {
     pub amount: u64,
     pub is_coinbase: bool,
     pub covenant_id: Option<Hash>,
+    pub is_static_address: bool,
 }
 
 impl CompactUtxoEntry {
     /// Creates a new [`CompactUtxoEntry`]
     pub fn new(amount: u64, is_coinbase: bool, covenant_id: Option<Hash>) -> Self {
-        Self { amount, is_coinbase, covenant_id }
+        Self { amount, is_coinbase, covenant_id, is_static_address: false }
+    }
+
+    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id. An entry
+    /// without a covenant id is not marked.
+    pub fn with_static_address(mut self, is_static_address: bool) -> Self {
+        self.is_static_address = is_static_address && self.covenant_id.is_some();
+        self
     }
 }
 
@@ -192,7 +202,12 @@ impl MemSizeEstimator for CompactUtxoEntry {}
 
 impl From<UtxoEntry> for CompactUtxoEntry {
     fn from(utxo_entry: UtxoEntry) -> Self {
-        Self { amount: utxo_entry.amount, is_coinbase: utxo_entry.is_coinbase, covenant_id: utxo_entry.covenant_id }
+        Self {
+            amount: utxo_entry.amount,
+            is_coinbase: utxo_entry.is_coinbase,
+            covenant_id: utxo_entry.covenant_id,
+            is_static_address: utxo_entry.is_static_address,
+        }
     }
 }
 
@@ -202,17 +217,41 @@ impl From<UtxoEntry> for CompactUtxoEntry {
 /// Human-readable formats (JSON, YAML, TOML) retain field labels on the wire,
 /// so an absent `covenant_id` is naturally handled by `#[serde(default)]`.
 /// The EOF-tolerance trick the bincode path uses below is unnecessary here.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct CompactUtxoEntryHumanReadable {
     amount: u64,
     is_coinbase: bool,
     #[serde(default)]
     covenant_id: Option<Hash>,
+    #[serde(default)]
+    is_static_address: bool,
 }
 
 impl From<CompactUtxoEntryHumanReadable> for CompactUtxoEntry {
     fn from(e: CompactUtxoEntryHumanReadable) -> Self {
-        Self { amount: e.amount, is_coinbase: e.is_coinbase, covenant_id: e.covenant_id }
+        Self { amount: e.amount, is_coinbase: e.is_coinbase, covenant_id: e.covenant_id, is_static_address: e.is_static_address }
+    }
+}
+
+impl From<CompactUtxoEntry> for CompactUtxoEntryHumanReadable {
+    fn from(e: CompactUtxoEntry) -> Self {
+        Self { amount: e.amount, is_coinbase: e.is_coinbase, covenant_id: e.covenant_id, is_static_address: e.is_static_address }
+    }
+}
+
+impl Serialize for CompactUtxoEntry {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            CompactUtxoEntryHumanReadable::from(*self).serialize(serializer)
+        } else {
+            // The mark is the tag of the covenant id, so an entry without a static address keeps its bytes
+            let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_static_address: self.is_static_address };
+            let mut state = serializer.serialize_struct("CompactUtxoEntry", 3)?;
+            state.serialize_field("amount", &self.amount)?;
+            state.serialize_field("is_coinbase", &self.is_coinbase)?;
+            state.serialize_field("covenant_id", &covenant_id)?;
+            state.end()
+        }
     }
 }
 
@@ -232,12 +271,12 @@ impl<'de> Deserialize<'de> for CompactUtxoEntry {
                 let is_coinbase: bool = seq.next_element()?.ok_or_else(|| DeError::invalid_length(1, &self))?;
                 // Pre-Toccata entries have no trailing Option tag; the
                 // bincode reader hits EOF here and we treat that as None.
-                let covenant_id: Option<Hash> = match seq.next_element::<Option<Hash>>() {
+                let CovenantIdTag { covenant_id, is_static_address } = match seq.next_element::<CovenantIdTag>() {
                     Ok(Some(value)) => value,
-                    Ok(None) | Err(_) => None,
+                    Ok(None) | Err(_) => CovenantIdTag { covenant_id: None, is_static_address: false },
                 };
 
-                Ok(CompactUtxoEntry { amount, is_coinbase, covenant_id })
+                Ok(CompactUtxoEntry { amount, is_coinbase, covenant_id, is_static_address })
             }
         }
 
@@ -345,6 +384,38 @@ mod tests {
         let json = serde_json::to_string(&utxo).unwrap();
         let decoded: CompactUtxoEntry = serde_json::from_str(&json).unwrap();
         assert_eq!(utxo, decoded);
+    }
+
+    /// A static address is told from an ordinary covenant id by the tag byte alone (`0x02` in place of `0x01`),
+    /// so entries without one keep the bytes above.
+    #[test]
+    fn static_address_is_encoded_in_the_tag() {
+        let ordinary = shared_expected(Some(Hash::from_bytes([0x5a; 32])));
+        let marked = ordinary.with_static_address(true);
+
+        let mut expected = bytes_from_hex(POST_TOCCATA_SOME_HEX);
+        let tag = expected.len() - 33;
+        assert_eq!(expected[tag], 1);
+        expected[tag] = 2;
+        let bytes = bincode::serialize(&marked).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(bincode::deserialize::<CompactUtxoEntry>(&bytes).unwrap(), marked);
+        assert_eq!(bincode::serialize(&ordinary).unwrap(), bytes_from_hex(POST_TOCCATA_SOME_HEX));
+    }
+
+    #[test]
+    fn json_roundtrip_with_static_address() {
+        let ordinary = CompactUtxoEntry::new(123_456, false, Some(Hash::from_bytes([0x5a; 32])));
+        let marked = ordinary.with_static_address(true);
+
+        let json = serde_json::to_value(marked).unwrap();
+        assert_eq!(json["is_static_address"], true);
+        assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), marked);
+
+        // An entry that was written before the field existed has no static address
+        let mut json = serde_json::to_value(ordinary).unwrap();
+        json.as_object_mut().unwrap().remove("is_static_address").unwrap();
+        assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), ordinary);
     }
 
     #[test]
