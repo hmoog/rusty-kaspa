@@ -79,9 +79,9 @@ struct UtxoEntryHumanReadable {
     is_static_address: bool,
 }
 
-/// Binary form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
-/// for a static address. The first two are the bytes of an `Option<Hash>`. Human-readable formats write the
-/// two fields by name instead.
+/// Bincode form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
+/// for a static address. The first two are the bytes bincode writes for an `Option<Hash>`. Human-readable
+/// formats write the two fields by name instead.
 pub struct CovenantIdTag {
     pub covenant_id: Option<Hash>,
     pub is_static_address: bool,
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(json["isStaticAddress"], true);
         assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), marked);
 
-        // An entry that was written before the field existed has no static address
+        // An entry written without the field has no static address
         let mut json = serde_json::to_value(&ordinary).unwrap();
         json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
         assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), ordinary);

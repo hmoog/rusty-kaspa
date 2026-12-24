@@ -229,7 +229,7 @@ struct CompactUtxoEntryHumanReadable {
 
 impl From<CompactUtxoEntryHumanReadable> for CompactUtxoEntry {
     fn from(e: CompactUtxoEntryHumanReadable) -> Self {
-        Self { amount: e.amount, is_coinbase: e.is_coinbase, covenant_id: e.covenant_id, is_static_address: e.is_static_address }
+        Self::new(e.amount, e.is_coinbase, e.covenant_id).with_static_address(e.is_static_address)
     }
 }
 
@@ -243,7 +243,7 @@ impl Serialize for CompactUtxoEntry {
             state.serialize_field("covenant_id", &self.covenant_id)?;
             state.serialize_field("is_static_address", &self.is_static_address)?;
         } else {
-            // The mark is the tag of the covenant id, so an entry without a static address keeps its bytes
+            // The mark is the tag of the covenant id, so only a static address departs from the bytes of an `Option`
             let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_static_address: self.is_static_address };
             state.serialize_field("covenant_id", &covenant_id)?;
         }
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(json["is_static_address"], true);
         assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), marked);
 
-        // An entry that was written before the field existed has no static address
+        // An entry written without the field has no static address
         let mut json = serde_json::to_value(ordinary).unwrap();
         json.as_object_mut().unwrap().remove("is_static_address").unwrap();
         assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), ordinary);

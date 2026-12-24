@@ -197,7 +197,7 @@ impl TransactionOutput {
 
 /// Writes the covenant binding of an output in Borsh: `0` for none, `1` and the binding for one without an address
 /// key, `2` and the binding with its key for a claim. The first two are the bytes of an `Option` of a binding that
-/// has no address key, so an output without a claim has the bytes it had before bindings carried one.
+/// has no address key, so only a claim departs from that layout.
 fn serialize_output_covenant<W: borsh::io::Write>(covenant: &Option<CovenantBinding>, writer: &mut W) -> borsh::io::Result<()> {
     let Some(binding) = covenant else { return BorshSerialize::serialize(&0u8, writer) };
     let tag: u8 = if binding.is_claim() { 2 } else { 1 };
@@ -1205,24 +1205,24 @@ version = 1
         assert!(matches!(result, Ok(_empty)));
     }
 
-    /// An output without a claim keeps the Borsh bytes it had before bindings carried an address key, so a
-    /// transaction stored in that layout still decodes. A claim is told apart by the tag of its binding.
+    /// The Borsh form of an output without a claim is that of an `Option` of a binding which has no address key,
+    /// and a transaction stored in that layout decodes. A claim is told apart by the tag of its binding.
     #[test]
     fn test_output_borsh_layout() {
         let script_public_key = ScriptPublicKey::new(0, smallvec![0x51]);
         let [covenant_id, address_key] = [1u8, 2].map(|byte| Hash::from_bytes([byte; 32]));
-        // The earlier layout: the fields in their order, the binding as the `Option` of its two fields
-        let earlier = |binding: Option<(u16, Hash)>| borsh::to_vec(&(7u64, &script_public_key, binding)).unwrap();
+        // The layout without an address key: the fields in their order, the binding as the `Option` of its two fields
+        let keyless = |binding: Option<(u16, Hash)>| borsh::to_vec(&(7u64, &script_public_key, binding)).unwrap();
 
         let plain = TransactionOutput::new(7, script_public_key.clone());
-        assert_eq!(borsh::to_vec(&plain).unwrap(), earlier(None));
+        assert_eq!(borsh::to_vec(&plain).unwrap(), keyless(None));
         let bound = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(CovenantBinding::new(3, covenant_id)));
-        assert_eq!(borsh::to_vec(&bound).unwrap(), earlier(Some((3, covenant_id))));
+        assert_eq!(borsh::to_vec(&bound).unwrap(), keyless(Some((3, covenant_id))));
 
         // A claim has the tag `2` in place of `1` and ends with its address key
         let binding = CovenantBinding { authorizing_input: 3, covenant_id, address_key: Some(address_key) };
         let claim = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(binding));
-        let mut expected = earlier(Some((3, covenant_id)));
+        let mut expected = keyless(Some((3, covenant_id)));
         let tag = expected.len() - borsh::to_vec(&(3u16, covenant_id)).unwrap().len() - 1;
         assert_eq!(expected[tag], 1);
         expected[tag] = 2;
