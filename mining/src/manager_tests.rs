@@ -558,14 +558,14 @@ mod tests {
     fn test_spend_of_static_address_from_new_parent() {
         #[derive(Debug, Clone, Copy)]
         enum ParentArrival {
-            InBlockAfterChild,
-            InMempoolAfterChild,
-            InMempoolBeforeChild,
+            LaterInBlock,
+            LaterInMempool,
+            AlreadyInMempool,
         }
 
         let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
         let bindings = [(claim, true), (CovenantBinding::new(0, claim.covenant_id), false)];
-        let arrivals = [ParentArrival::InBlockAfterChild, ParentArrival::InMempoolAfterChild, ParentArrival::InMempoolBeforeChild];
+        let arrivals = [ParentArrival::LaterInBlock, ParentArrival::LaterInMempool, ParentArrival::AlreadyInMempool];
         for ((binding, is_static_address), parent_arrival) in bindings.into_iter().cartesian_product(arrivals) {
             let consensus = Arc::new(ConsensusMock::new());
             let mining_manager = default_mining_manager();
@@ -599,7 +599,7 @@ mod tests {
                 assert!(result.is_ok(), "({parent_arrival:?}) the mempool should keep the transaction");
             };
             match parent_arrival {
-                ParentArrival::InBlockAfterChild => {
+                ParentArrival::LaterInBlock => {
                     insert(&child);
                     // A block brings the parent, whose output the consensus now knows as one that carries the covenant id
                     consensus.add_transaction(parent.clone(), 1);
@@ -607,11 +607,11 @@ mod tests {
                     let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
                     assert!(result.is_ok(), "the mempool should handle the block");
                 }
-                ParentArrival::InMempoolAfterChild => {
+                ParentArrival::LaterInMempool => {
                     insert(&child);
                     insert(&parent);
                 }
-                ParentArrival::InMempoolBeforeChild => {
+                ParentArrival::AlreadyInMempool => {
                     insert(&parent);
                     insert(&child);
                 }
