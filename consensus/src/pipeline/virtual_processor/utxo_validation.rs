@@ -379,7 +379,7 @@ impl VirtualStateProcessor {
             None,
             Some(&seq_commit_accessor),
         );
-        let res = res.and_then(|calculated_fee| Self::check_covenant_claims(&populated_tx, utxo_view).and(Ok(calculated_fee)));
+        let res = res.and_then(|calculated_fee| Self::check_covenant_claims(&populated_tx, utxo_view).map(|()| calculated_fee));
         match res {
             Ok(calculated_fee) => Ok(ValidatedTransaction::new(populated_tx, calculated_fee)),
             Err(tx_rule_error) => {

@@ -17,8 +17,6 @@ type UtxoCollectionIterator<'a> = Box<dyn Iterator<Item = Result<(TransactionOut
 
 pub trait UtxoSetStoreReader {
     fn get(&self, outpoint: &TransactionOutpoint) -> Result<Arc<UtxoEntry>, StoreError>;
-    /// Returns the outpoint of the output that carries the static address.
-    fn get_static_address_outpoint(&self, covenant_id: Hash) -> Result<TransactionOutpoint, StoreError>;
     fn seek_iterator(&self, from_outpoint: Option<TransactionOutpoint>, limit: usize, skip_first: bool) -> UtxoCollectionIterator<'_>;
 }
 
@@ -91,7 +89,7 @@ impl From<UtxoKey> for TransactionOutpoint {
 
 /// A UTXO set, together with an index of the outputs in it that carry a static address.
 ///
-/// The index maps each such id to the outpoint of its output. Every write to the set updates it from the
+/// The index maps each such address to the outpoint of its output. Every write to the set updates it from the
 /// entries written, so it holds exactly what the set determines.
 #[derive(Clone)]
 pub struct DbUtxoSetStore {
@@ -128,8 +126,8 @@ impl DbUtxoSetStore {
 
     /// Moves each static address the diff touches to the output that carries it after the diff.
     ///
-    /// The ids of the removed outputs are deleted before the ids of the added ones are written, so an id
-    /// that passes from one output to the next ends at the next.
+    /// The addresses of the removed outputs are deleted before the addresses of the added ones are written, so
+    /// an address that passes from one output to the next ends at the next.
     fn write_static_addresses_diff(&self, mut writer: impl DbWriter, utxo_diff: &impl ImmutableUtxoDiff) -> Result<(), StoreError> {
         self.static_addresses_access
             .delete_many(&mut writer, &mut utxo_diff.removed().static_addresses().map(|(covenant_id, _)| covenant_id))?;
@@ -164,7 +162,7 @@ impl DbUtxoSetStore {
         let mut writer = DirectDbWriter::new(&self.db);
         let mut static_addresses = Vec::new();
         let mut utxos = utxos.into_iter().map(|(o, e)| {
-            static_addresses.extend(e.static_address().map(|id| (id, o)));
+            static_addresses.extend(e.static_address().map(|address| (address, o)));
             (o.into(), e)
         });
         self.access.write_many_without_cache(&mut writer, &mut utxos)?;
@@ -179,17 +177,13 @@ impl UtxoView for DbUtxoSetStore {
     }
 
     fn static_address_outpoint(&self, covenant_id: &Hash) -> Option<TransactionOutpoint> {
-        self.get_static_address_outpoint(*covenant_id).optional().unwrap()
+        self.static_addresses_access.read(*covenant_id).optional().unwrap()
     }
 }
 
 impl UtxoSetStoreReader for DbUtxoSetStore {
     fn get(&self, outpoint: &TransactionOutpoint) -> Result<Arc<UtxoEntry>, StoreError> {
         self.access.read((*outpoint).into())
-    }
-
-    fn get_static_address_outpoint(&self, covenant_id: Hash) -> Result<TransactionOutpoint, StoreError> {
-        self.static_addresses_access.read(covenant_id)
     }
 
     fn seek_iterator(&self, from_outpoint: Option<TransactionOutpoint>, limit: usize, skip_first: bool) -> UtxoCollectionIterator<'_> {
@@ -215,7 +209,7 @@ impl UtxoSetStore for DbUtxoSetStore {
         let mut writer = DirectDbWriter::new(&self.db);
         self.access.write_many(&mut writer, &mut utxos.iter().map(|(o, e)| ((*o).into(), Arc::new(e.clone()))))?;
         self.static_addresses_access
-            .write_many(&mut writer, &mut utxos.iter().filter_map(|(o, e)| e.static_address().map(|id| (id, *o))))?;
+            .write_many(&mut writer, &mut utxos.iter().filter_map(|(o, e)| e.static_address().map(|address| (address, *o))))?;
         Ok(())
     }
 }

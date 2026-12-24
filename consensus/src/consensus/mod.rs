@@ -75,6 +75,7 @@ use kaspa_consensus_core::{
         ComputeCommit, MutableTransaction, Transaction, TransactionId, TransactionIndexType, TransactionOutpoint,
         TransactionQueryResult, TransactionType, UtxoEntry,
     },
+    utxo::utxo_view::UtxoView,
 };
 use kaspa_consensus_notify::root::ConsensusNotificationRoot;
 
@@ -1082,7 +1083,7 @@ impl ConsensusApi for Consensus {
     }
 
     fn get_virtual_static_address_outpoint(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
-        self.virtual_stores.read().utxo_set.get_static_address_outpoint(covenant_id).optional().unwrap()
+        self.virtual_stores.read().utxo_set.static_address_outpoint(&covenant_id)
     }
 
     fn get_tips(&self) -> Vec<Hash> {
