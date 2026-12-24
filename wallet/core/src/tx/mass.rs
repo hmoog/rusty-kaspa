@@ -7,7 +7,7 @@ use crate::result::Result;
 use kaspa_consensus_client as kcc;
 use kaspa_consensus_client::UtxoEntryReference;
 use kaspa_consensus_core::mass::{
-    ContextualMasses, Mass, MassCalculator as ConsensusMassCalculator, MassCofactors, NonContextualMasses,
+    ContextualMasses, Mass, MassCalculator as ConsensusMassCalculator, MassCofactors, NonContextualMasses, UtxoCell,
     calc_storage_mass as consensus_calc_storage_mass,
 };
 pub use kaspa_consensus_core::mass::{
@@ -15,7 +15,7 @@ pub use kaspa_consensus_core::mass::{
     transaction_input_estimated_serialized_size as transaction_input_serialized_byte_size,
     transaction_output_estimated_serialized_size as transaction_output_serialized_byte_size,
 };
-use kaspa_consensus_core::tx::{ComputeCommit, SCRIPT_VECTOR_SIZE, Transaction, TransactionInput, TransactionOutput};
+use kaspa_consensus_core::tx::{ComputeCommit, SCRIPT_VECTOR_SIZE, Transaction, TransactionInput, TransactionOutput, UtxoEntry};
 use kaspa_consensus_core::{config::params::Params, constants::*, subnets::SUBNETWORK_ID_SIZE};
 use kaspa_hashes::HASH_SIZE;
 
@@ -256,7 +256,12 @@ impl MassCalculator {
         consensus_calc_storage_mass(
             false,
             inputs.iter().map(|entry| entry.into()),
-            outputs.iter().map(|out| out.into()),
+            outputs.iter().map(|out| {
+                // An output continues a static address that the entry of its authorizing input carries
+                let authorizing_entry =
+                    out.covenant.and_then(|binding| inputs.get(binding.authorizing_input as usize)).map(UtxoEntry::from);
+                UtxoCell::from_output(out, out.covenant.is_some_and(|binding| binding.is_static_address(authorizing_entry.as_ref())))
+            }),
             self.storage_mass_parameter,
         )
     }
@@ -282,5 +287,75 @@ impl MassCalculator {
     pub fn calc_storage_mass(&self, output_harmonic: u64, total_input_value: u64, number_of_inputs: u64) -> u64 {
         let input_arithmetic = self.calc_storage_mass_input_mean_arithmetic(total_input_value, number_of_inputs);
         output_harmonic.saturating_sub(input_arithmetic)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kaspa_consensus_core::network::NetworkType;
+    use kaspa_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
+    use kaspa_consensus_core::tx::{CovenantBinding, PopulatedTransaction, ScriptPublicKey, TransactionOutpoint};
+
+    /// The storage mass of a transaction that claims, passes on or ends a static address is the one the consensus
+    /// computes for the transaction
+    #[test]
+    fn test_storage_mass_of_static_address_transactions() {
+        let params = Params::from(NetworkType::Mainnet);
+        let calculator = MassCalculator::new(&params);
+        let consensus_calculator = ConsensusMassCalculator::new(0, 0, params.storage_mass_parameter);
+
+        // A covenant UTXO with this script takes two storage units, and three if it carries a static address
+        let spk = ScriptPublicKey::from_vec(0, vec![1; 38]);
+        let claim = CovenantBinding::claim(0, 1u64.into(), 2u64.into());
+        let static_address = claim.covenant_id;
+        let entry = |covenant_id: Option<kaspa_hashes::Hash>| UtxoEntry::new(10 * SOMPI_PER_KASPA, spk.clone(), 0, false, covenant_id);
+        let output = |binding: Option<CovenantBinding>| TransactionOutput::with_covenant(SOMPI_PER_KASPA, spk.clone(), binding);
+        let carrier = entry(Some(static_address)).with_static_address(true);
+
+        let cases = [
+            // The address is claimed
+            (vec![entry(Some(1u64.into()))], vec![output(Some(CovenantBinding::new(0, 1u64.into()))), output(Some(claim))]),
+            // The address is passed on, by the first input and by the second
+            (vec![carrier.clone()], vec![output(Some(CovenantBinding::new(0, static_address)))]),
+            (vec![entry(None), carrier.clone()], vec![output(Some(CovenantBinding::new(1, static_address))), output(None)]),
+            // The address ends
+            (vec![carrier], vec![output(None)]),
+            // An ordinary covenant id is passed on
+            (vec![entry(Some(static_address))], vec![output(Some(CovenantBinding::new(0, static_address)))]),
+        ];
+        let mut storage_masses = vec![];
+        for (entries, outputs) in cases {
+            let inputs = (0..entries.len() as u32)
+                .map(|i| TransactionInput::new(TransactionOutpoint::new(3u64.into(), i), vec![], 0, 0))
+                .collect();
+            let tx = Transaction::new(0, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+            let utxos = tx
+                .inputs
+                .iter()
+                .zip(&entries)
+                .map(|(input, entry)| {
+                    UtxoEntryReference::from(kcc::UtxoEntry {
+                        address: None,
+                        outpoint: input.previous_outpoint.into(),
+                        amount: entry.amount,
+                        script_public_key: entry.script_public_key.clone(),
+                        block_daa_score: entry.block_daa_score,
+                        is_coinbase: entry.is_coinbase,
+                        covenant_id: entry.covenant_id,
+                        is_static_address: entry.is_static_address,
+                    })
+                })
+                .collect::<Vec<_>>();
+
+            let storage_mass = calculator.calc_storage_mass_for_transaction_parts(&utxos, &tx.outputs);
+            let consensus_masses = consensus_calculator.calc_contextual_masses(&PopulatedTransaction::new(&tx, entries));
+            assert_eq!(storage_mass, consensus_masses.map(|contextual| contextual.storage_mass));
+            storage_masses.push(storage_mass.unwrap());
+        }
+
+        // Passing on a static address has another mass than passing on an ordinary covenant id of the same size
+        assert_eq!(storage_masses[1], 81_000);
+        assert_eq!(storage_masses[4], 36_000);
     }
 }
