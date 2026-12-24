@@ -79,18 +79,6 @@ struct UtxoEntryHumanReadable {
     is_static_address: bool,
 }
 
-/// Borrowing counterpart of [`UtxoEntryHumanReadable`] for serialization.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UtxoEntryHumanReadableRef<'a> {
-    amount: u64,
-    script_public_key: &'a ScriptPublicKey,
-    block_daa_score: u64,
-    is_coinbase: bool,
-    covenant_id: &'a Option<Hash>,
-    is_static_address: bool,
-}
-
 /// Binary form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
 /// for a static address. The first two are the bytes of an `Option<Hash>`. Human-readable formats write the
 /// two fields by name instead.
@@ -141,26 +129,20 @@ impl<'de> Deserialize<'de> for CovenantIdTag {
 
 impl Serialize for UtxoEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if serializer.is_human_readable() {
-            UtxoEntryHumanReadableRef {
-                amount: self.amount,
-                script_public_key: &self.script_public_key,
-                block_daa_score: self.block_daa_score,
-                is_coinbase: self.is_coinbase,
-                covenant_id: &self.covenant_id,
-                is_static_address: self.is_static_address,
-            }
-            .serialize(serializer)
+        let is_human_readable = serializer.is_human_readable();
+        let mut state = serializer.serialize_struct("UtxoEntry", if is_human_readable { 6 } else { 5 })?;
+        state.serialize_field("amount", &self.amount)?;
+        state.serialize_field("scriptPublicKey", &self.script_public_key)?;
+        state.serialize_field("blockDaaScore", &self.block_daa_score)?;
+        state.serialize_field("isCoinbase", &self.is_coinbase)?;
+        if is_human_readable {
+            state.serialize_field("covenantId", &self.covenant_id)?;
+            state.serialize_field("isStaticAddress", &self.is_static_address)?;
         } else {
             let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_static_address: self.is_static_address };
-            let mut state = serializer.serialize_struct("UtxoEntry", 5)?;
-            state.serialize_field("amount", &self.amount)?;
-            state.serialize_field("scriptPublicKey", &self.script_public_key)?;
-            state.serialize_field("blockDaaScore", &self.block_daa_score)?;
-            state.serialize_field("isCoinbase", &self.is_coinbase)?;
             state.serialize_field("covenantId", &covenant_id)?;
-            state.end()
         }
+        state.end()
     }
 }
 

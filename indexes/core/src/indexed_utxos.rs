@@ -217,7 +217,7 @@ impl From<UtxoEntry> for CompactUtxoEntry {
 /// Human-readable formats (JSON, YAML, TOML) retain field labels on the wire,
 /// so an absent `covenant_id` is naturally handled by `#[serde(default)]`.
 /// The EOF-tolerance trick the bincode path uses below is unnecessary here.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct CompactUtxoEntryHumanReadable {
     amount: u64,
     is_coinbase: bool,
@@ -233,25 +233,21 @@ impl From<CompactUtxoEntryHumanReadable> for CompactUtxoEntry {
     }
 }
 
-impl From<CompactUtxoEntry> for CompactUtxoEntryHumanReadable {
-    fn from(e: CompactUtxoEntry) -> Self {
-        Self { amount: e.amount, is_coinbase: e.is_coinbase, covenant_id: e.covenant_id, is_static_address: e.is_static_address }
-    }
-}
-
 impl Serialize for CompactUtxoEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if serializer.is_human_readable() {
-            CompactUtxoEntryHumanReadable::from(*self).serialize(serializer)
+        let is_human_readable = serializer.is_human_readable();
+        let mut state = serializer.serialize_struct("CompactUtxoEntry", if is_human_readable { 4 } else { 3 })?;
+        state.serialize_field("amount", &self.amount)?;
+        state.serialize_field("is_coinbase", &self.is_coinbase)?;
+        if is_human_readable {
+            state.serialize_field("covenant_id", &self.covenant_id)?;
+            state.serialize_field("is_static_address", &self.is_static_address)?;
         } else {
             // The mark is the tag of the covenant id, so an entry without a static address keeps its bytes
             let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_static_address: self.is_static_address };
-            let mut state = serializer.serialize_struct("CompactUtxoEntry", 3)?;
-            state.serialize_field("amount", &self.amount)?;
-            state.serialize_field("is_coinbase", &self.is_coinbase)?;
             state.serialize_field("covenant_id", &covenant_id)?;
-            state.end()
         }
+        state.end()
     }
 }
 
