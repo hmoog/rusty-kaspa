@@ -9,7 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// A collection of UTXO entries by outpoint, which also finds the entry that carries a static address.
 ///
 /// The entries are read as those of a map and change through the methods of this type, which keep the static
-/// addresses in step with them. It is serialized as the map of its entries.
+/// addresses in step with them. At most one entry carries a given static address, as in a UTXO set and in each
+/// side of the diff between two of them. It is serialized as the map of its entries.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct UtxoCollection {
     entries: HashMap<TransactionOutpoint, UtxoEntry>,
@@ -31,7 +32,8 @@ impl UtxoCollection {
             self.forget_static_address(&outpoint, replaced);
         }
         if let Some(static_address) = static_address {
-            self.static_addresses.insert(static_address, outpoint);
+            let carrier = self.static_addresses.insert(static_address, outpoint);
+            debug_assert!(carrier.is_none(), "two entries carry one static address");
         }
         replaced
     }
@@ -40,7 +42,8 @@ impl UtxoCollection {
     pub fn insert_if_vacant(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> bool {
         let Entry::Vacant(vacant) = self.entries.entry(outpoint) else { return false };
         if let Some(static_address) = entry.static_address() {
-            self.static_addresses.insert(static_address, outpoint);
+            let carrier = self.static_addresses.insert(static_address, outpoint);
+            debug_assert!(carrier.is_none(), "two entries carry one static address");
         }
         vacant.insert(entry);
         true

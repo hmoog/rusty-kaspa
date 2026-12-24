@@ -103,7 +103,8 @@ impl DbUtxoSetStore {
         Self { db: Arc::clone(&db), access: CachedDbAccess::new(db, cache_policy, prefix.clone()), prefix, static_addresses: None }
     }
 
-    /// Returns the store with an index of its set by static address, kept under `prefix`.
+    /// Returns the store with an index of its set by static address, kept under `prefix`. Only a store with the
+    /// index resolves a static address as a [`UtxoView`]; one without it panics when asked.
     pub fn with_static_addresses(mut self, cache_policy: CachePolicy, prefix: Vec<u8>) -> Self {
         self.static_addresses = Some(CachedDbAccess::new(Arc::clone(&self.db), cache_policy, prefix));
         self
