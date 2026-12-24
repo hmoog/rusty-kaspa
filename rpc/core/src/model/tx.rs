@@ -43,9 +43,10 @@ impl RpcUtxoEntry {
         Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address: false }
     }
 
-    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id.
+    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id. An entry
+    /// without a covenant id is not marked.
     pub fn with_static_address(mut self, is_static_address: bool) -> Self {
-        self.is_static_address = is_static_address;
+        self.is_static_address = is_static_address && self.covenant_id.is_some();
         self
     }
 }

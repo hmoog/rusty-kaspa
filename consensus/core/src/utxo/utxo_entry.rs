@@ -92,7 +92,8 @@ struct UtxoEntryHumanReadableRef<'a> {
 }
 
 /// Binary form of an entry's covenant id: `0` for none, `1` and the id for an ordinary one, `2` and the id
-/// for a static address. The first two are the bytes of an `Option<Hash>`.
+/// for a static address. The first two are the bytes of an `Option<Hash>`. Human-readable formats write the
+/// two fields by name instead.
 pub struct CovenantIdTag {
     pub covenant_id: Option<Hash>,
     pub is_static_address: bool,
@@ -171,7 +172,7 @@ impl From<UtxoEntryHumanReadable> for UtxoEntry {
             block_daa_score: e.block_daa_score,
             is_coinbase: e.is_coinbase,
             covenant_id: e.covenant_id,
-            is_static_address: e.is_static_address,
+            is_static_address: e.is_static_address && e.covenant_id.is_some(),
         }
     }
 }
@@ -364,5 +365,10 @@ mod tests {
         let mut json = serde_json::to_value(&ordinary).unwrap();
         json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
         assert_eq!(serde_json::from_value::<UtxoEntry>(json).unwrap(), ordinary);
+
+        // A mark without a covenant id is dropped
+        let mut json = serde_json::to_value(UtxoEntry::new(123_456, spk(0, &[0xab, 0xcd]), 99, false, None)).unwrap();
+        json["isStaticAddress"] = true.into();
+        assert!(!serde_json::from_value::<UtxoEntry>(json).unwrap().is_static_address);
     }
 }
