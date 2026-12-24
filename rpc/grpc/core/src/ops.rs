@@ -94,6 +94,7 @@ pub enum KaspadPayloadOps {
     GetSeqCommitLaneProof,
     GetUtxosByAddressesV2,
     GetUtxosByCovenantIds,
+    ResolveStaticAddress,
 
     // Subscription commands for starting/stopping notifications
     NotifyBlockAdded,

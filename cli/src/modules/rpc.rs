@@ -474,6 +474,17 @@ impl Rpc {
                     .await?;
                 self.println(&ctx, result);
             }
+            RpcApiOps::ResolveStaticAddress => {
+                if argv.len() != 1 {
+                    return Err(Error::custom("Please specify a static address"));
+                }
+
+                let static_address = RpcHash::from_hex(argv.remove(0).as_str())?;
+
+                let result = rpc.resolve_static_address_call(None, ResolveStaticAddressRequest { static_address }).await?;
+
+                self.println(&ctx, result);
+            }
             _ => {
                 tprintln!(ctx, "rpc method exists but is not supported by the cli: '{op_str}'\r\n");
                 return Ok(());

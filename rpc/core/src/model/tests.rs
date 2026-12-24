@@ -1130,6 +1130,22 @@ mod mockery {
 
     test!(GetUtxosByCovenantIdsResponse);
 
+    impl Mock for ResolveStaticAddressRequest {
+        fn mock() -> Self {
+            ResolveStaticAddressRequest { static_address: mock() }
+        }
+    }
+
+    test!(ResolveStaticAddressRequest);
+
+    impl Mock for ResolveStaticAddressResponse {
+        fn mock() -> Self {
+            ResolveStaticAddressResponse { entry: mock() }
+        }
+    }
+
+    test!(ResolveStaticAddressResponse);
+
     impl Mock for BanRequest {
         fn mock() -> Self {
             BanRequest { ip: mock() }

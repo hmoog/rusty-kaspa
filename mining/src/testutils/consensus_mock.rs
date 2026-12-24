@@ -178,8 +178,10 @@ impl ConsensusApi for ConsensusMock {
         0
     }
 
-    fn resolve_static_address(&self, covenant_id: Hash) -> Option<TransactionOutpoint> {
-        self.utxos.read().resolve_static_address(&covenant_id)
+    fn resolve_static_address(&self, covenant_id: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
+        let utxos = self.utxos.read();
+        let outpoint = utxos.resolve_static_address(&covenant_id)?;
+        Some((outpoint, utxos.get(&outpoint)?.clone()))
     }
 
     fn get_virtual_state_approx_id(&self) -> VirtualStateApproxId {

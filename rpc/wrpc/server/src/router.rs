@@ -76,6 +76,7 @@ impl Router {
                 GetTransactionsByAcceptingBlock,
                 GetSeqCommitLaneProof,
                 ResolveFinalityConflict,
+                ResolveStaticAddress,
                 Shutdown,
                 SubmitBlock,
                 SubmitTransaction,

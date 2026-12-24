@@ -1415,6 +1415,45 @@ try_from! ( args: GetUtxosByCovenantIdsResponse, IGetUtxosByCovenantIdsResponse,
 // ---
 
 declare! {
+    IResolveStaticAddressRequest,
+    r#"
+    /**
+     * @category Node RPC
+     */
+    export interface IResolveStaticAddressRequest {
+        staticAddress : HexString;
+    }
+    "#,
+}
+
+try_from! ( args: IResolveStaticAddressRequest, ResolveStaticAddressRequest, {
+    Ok(from_value(args.into())?)
+});
+
+declare! {
+    IResolveStaticAddressResponse,
+    r#"
+    /**
+     * @category Node RPC
+     */
+    export interface IResolveStaticAddressResponse {
+        /** The unspent output that carries the address. Absent if no output carries it. */
+        entry? : UtxoEntryReference;
+    }
+    "#,
+}
+
+try_from! ( args: ResolveStaticAddressResponse, IResolveStaticAddressResponse, {
+    let response = IResolveStaticAddressResponse::default();
+    if let Some(entry) = args.entry {
+        response.set("entry", &JsValue::from(UtxoEntryReference::from(entry)))?;
+    }
+    Ok(response)
+});
+
+// ---
+
+declare! {
     IGetVirtualChainFromBlockRequest,
     r#"
     /**

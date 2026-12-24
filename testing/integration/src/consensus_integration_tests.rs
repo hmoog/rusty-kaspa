@@ -3083,10 +3083,10 @@ async fn static_address_test() {
     };
 
     // The output that carries the address, as the index of the virtual UTXO set has it
-    let holder = || consensus.resolve_static_address(address);
+    let holder = || consensus.resolve_static_address(address).map(|(outpoint, _)| outpoint);
 
     // The index knows the address of the imported output from its entry, so that address cannot be claimed
-    assert_eq!(consensus.resolve_static_address(seeded_address), Some(seeded_address_outpoint));
+    assert_eq!(consensus.resolve_static_address(seeded_address), initial_utxo_collection.last().cloned());
     let (_, result) = build(
         TX_VERSION_STATIC_ADDRESSES,
         initial_utxo_collection[2].0,
@@ -3313,7 +3313,7 @@ async fn static_address_reorg_test() {
     ));
     let plain_tx = build(TransactionOutput::new(amount - fee, op_true_spk.clone()));
     let claimed_outpoint = TransactionOutpoint::new(claim_tx.id(), 0);
-    let holder = || consensus.resolve_static_address(address);
+    let holder = || consensus.resolve_static_address(address).map(|(outpoint, _)| outpoint);
 
     // A chain whose first block holds the claim
     let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![claim_tx]).await;
@@ -3379,7 +3379,7 @@ async fn static_address_spend_test() {
         let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
         (tx.tx.unwrap_or_clone(), result)
     };
-    let holder = |address: Hash| consensus.resolve_static_address(address);
+    let holder = |address: Hash| consensus.resolve_static_address(address).map(|(outpoint, _)| outpoint);
     let is_unspent = |outpoint: TransactionOutpoint| {
         consensus.get_virtual_utxos(None, usize::MAX, false).iter().any(|(candidate, _)| *candidate == outpoint)
     };
@@ -3486,7 +3486,7 @@ async fn static_address_mergeset_test() {
         consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default()).unwrap();
         tx.tx.unwrap_or_clone()
     };
-    let holder = || consensus.resolve_static_address(address);
+    let holder = || consensus.resolve_static_address(address).map(|(outpoint, _)| outpoint);
     let is_unspent = |outpoint: TransactionOutpoint| {
         consensus.get_virtual_utxos(None, usize::MAX, false).iter().any(|(candidate, _)| *candidate == outpoint)
     };

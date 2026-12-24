@@ -266,6 +266,7 @@ impl RpcApi for GrpcClient {
     route!(get_utxos_by_addresses_call, GetUtxosByAddresses);
     route!(get_utxos_by_addresses_v2_call, GetUtxosByAddressesV2);
     route!(get_utxos_by_covenant_ids_call, GetUtxosByCovenantIds);
+    route!(resolve_static_address_call, ResolveStaticAddress);
     route!(get_balance_by_address_call, GetBalanceByAddress);
     route!(get_balances_by_addresses_call, GetBalancesByAddresses);
     route!(get_sink_blue_score_call, GetSinkBlueScore);

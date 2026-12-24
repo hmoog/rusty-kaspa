@@ -375,6 +375,13 @@ from!(item: RpcResult<&kaspa_rpc_core::GetUtxosByCovenantIdsResponse>, protowire
     }
 });
 
+from!(item: &kaspa_rpc_core::ResolveStaticAddressRequest, protowire::ResolveStaticAddressRequestMessage, {
+    Self { static_address: item.static_address.to_string() }
+});
+from!(item: RpcResult<&kaspa_rpc_core::ResolveStaticAddressResponse>, protowire::ResolveStaticAddressResponseMessage, {
+    Self { entry: item.entry.as_ref().map(|x| x.into()), error: None }
+});
+
 from!(item: &kaspa_rpc_core::GetBalanceByAddressRequest, protowire::GetBalanceByAddressRequestMessage, {
     Self { address: (&item.address).into() }
 });
@@ -993,6 +1000,13 @@ try_from!(item: &protowire::GetUtxosByCovenantIdsResponseMessage, RpcResult<kasp
         entries: item.entries.iter().map(|x| x.try_into()).collect::<Result<Vec<_>, _>>()?,
         next_cursor: item.next_cursor.clone().map(|nc| nc.try_into()).transpose()?,
     }
+});
+
+try_from!(item: &protowire::ResolveStaticAddressRequestMessage, kaspa_rpc_core::ResolveStaticAddressRequest, {
+    Self { static_address: RpcHash::from_str(&item.static_address)? }
+});
+try_from!(item: &protowire::ResolveStaticAddressResponseMessage, RpcResult<kaspa_rpc_core::ResolveStaticAddressResponse>, {
+    Self { entry: item.entry.as_ref().map(|x| x.try_into()).transpose()? }
 });
 
 try_from!(item: &protowire::GetBalanceByAddressRequestMessage, kaspa_rpc_core::GetBalanceByAddressRequest, {
