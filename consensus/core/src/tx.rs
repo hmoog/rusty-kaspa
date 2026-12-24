@@ -181,6 +181,7 @@ impl core::fmt::Debug for TransactionInput {
 pub struct TransactionOutput {
     pub value: u64,
     pub script_public_key: ScriptPublicKey,
+    #[borsh(serialize_with = "serialize_output_covenant", deserialize_with = "deserialize_output_covenant")]
     pub covenant: Option<CovenantBinding>,
 }
 
@@ -192,6 +193,36 @@ impl TransactionOutput {
     pub fn with_covenant(value: u64, script_public_key: ScriptPublicKey, covenant: Option<CovenantBinding>) -> Self {
         Self { value, script_public_key, covenant }
     }
+}
+
+/// Writes the covenant binding of an output in Borsh: `0` for none, `1` and the binding for one without an address
+/// key, `2` and the binding with its key for a claim. The first two are the bytes of an `Option` of a binding that
+/// has no address key, so an output without a claim has the bytes it had before bindings carried one.
+fn serialize_output_covenant<W: borsh::io::Write>(covenant: &Option<CovenantBinding>, writer: &mut W) -> borsh::io::Result<()> {
+    let Some(binding) = covenant else { return BorshSerialize::serialize(&0u8, writer) };
+    let tag: u8 = if binding.is_claim() { 2 } else { 1 };
+    BorshSerialize::serialize(&tag, writer)?;
+    BorshSerialize::serialize(&binding.authorizing_input, writer)?;
+    BorshSerialize::serialize(&binding.covenant_id, writer)?;
+    if let Some(address_key) = binding.address_key {
+        BorshSerialize::serialize(&address_key, writer)?;
+    }
+    Ok(())
+}
+
+/// Reads the covenant binding of an output as [`serialize_output_covenant`] writes it.
+fn deserialize_output_covenant<R: borsh::io::Read>(reader: &mut R) -> borsh::io::Result<Option<CovenantBinding>> {
+    let tag: u8 = BorshDeserialize::deserialize_reader(reader)?;
+    if tag == 0 {
+        return Ok(None);
+    }
+    if tag > 2 {
+        return Err(borsh::io::Error::new(borsh::io::ErrorKind::InvalidData, "invalid tag of a covenant binding"));
+    }
+    let authorizing_input = BorshDeserialize::deserialize_reader(reader)?;
+    let covenant_id = BorshDeserialize::deserialize_reader(reader)?;
+    let address_key = if tag == 2 { Some(BorshDeserialize::deserialize_reader(reader)?) } else { None };
+    Ok(Some(CovenantBinding { authorizing_input, covenant_id, address_key }))
 }
 
 /// Binds a transaction output to the covenant and input authorizing its creation.
@@ -1166,6 +1197,39 @@ version = 1
         let result = "0000".parse::<ScriptPublicKey>();
         let _empty = ScriptPublicKey { version: 0, script: ScriptVec::new() };
         assert!(matches!(result, Ok(_empty)));
+    }
+
+    /// An output without a claim keeps the Borsh bytes it had before bindings carried an address key, so a
+    /// transaction stored in that layout still decodes. A claim is told apart by the tag of its binding.
+    #[test]
+    fn test_output_borsh_layout() {
+        let script_public_key = ScriptPublicKey::new(0, smallvec![0x51]);
+        let [covenant_id, address_key] = [1u8, 2].map(|byte| Hash::from_bytes([byte; 32]));
+        // The earlier layout: the fields in their order, the binding as the `Option` of its two fields
+        let earlier = |binding: Option<(u16, Hash)>| borsh::to_vec(&(7u64, &script_public_key, binding)).unwrap();
+
+        let plain = TransactionOutput::new(7, script_public_key.clone());
+        assert_eq!(borsh::to_vec(&plain).unwrap(), earlier(None));
+        let bound = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(CovenantBinding::new(3, covenant_id)));
+        assert_eq!(borsh::to_vec(&bound).unwrap(), earlier(Some((3, covenant_id))));
+
+        // A claim has the tag `2` in place of `1` and ends with its address key
+        let binding = CovenantBinding { authorizing_input: 3, covenant_id, address_key: Some(address_key) };
+        let claim = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(binding));
+        let mut expected = earlier(Some((3, covenant_id)));
+        let tag = expected.len() - borsh::to_vec(&(3u16, covenant_id)).unwrap().len() - 1;
+        assert_eq!(expected[tag], 1);
+        expected[tag] = 2;
+        expected.extend(borsh::to_vec(&address_key).unwrap());
+        assert_eq!(borsh::to_vec(&claim).unwrap(), expected);
+
+        for output in [plain, bound, claim] {
+            let bytes = borsh::to_vec(&output).unwrap();
+            assert_eq!(TransactionOutput::try_from_slice(&bytes).unwrap(), output);
+        }
+
+        expected[tag] = 3;
+        assert!(TransactionOutput::try_from_slice(&expected).is_err());
     }
 
     #[test]
