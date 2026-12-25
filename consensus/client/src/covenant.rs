@@ -150,7 +150,8 @@ impl TryCastFromJs for CovenantBinding {
             let Some(object) = Object::try_from(value.as_ref()) else { return Err(Self::Error::NotAnObject) };
             let authorizing_input = object.get_u16("authorizingInput")?;
             let covenant_id = object.get_value("covenantId")?.try_into_owned()?;
-            let address_key = object.try_get_value("addressKey")?.map(|v| v.try_into_owned()).transpose()?;
+            // The JSON of a binding without an address key has `null` in the field
+            let address_key = object.try_get_value("addressKey")?.filter(|v| !v.is_null()).map(|v| v.try_into_owned()).transpose()?;
             Ok(CovenantBinding::with_address_key(authorizing_input, covenant_id, address_key))
         })
     }
@@ -469,6 +470,21 @@ mod tests {
         let address_key_out =
             Hash::from_str(&obj.get_string("addressKey").expect("failed to get addressKey")).expect("failed to create Hash from str");
         assert_eq!(address_key, address_key_out);
+    }
+
+    #[wasm_bindgen_test]
+    fn test_covenant_binding_plain_with_null_address_key() {
+        let covenant_id = Hash::from_bytes([0xab; HASH_SIZE]);
+
+        let obj = Object::new();
+        obj.set("authorizingInput", &JsValue::from(0)).expect("set authorizingInput");
+        obj.set("covenantId", &JsValue::from_str(&covenant_id.to_string())).expect("set covenantId");
+        obj.set("addressKey", &JsValue::NULL).expect("set addressKey");
+
+        let binding = CovenantBinding::try_owned_from(obj).expect("try_cast_from failed");
+
+        assert_eq!(binding.get_address_key(), None);
+        assert_eq!(binding.get_covenant_id(), covenant_id);
     }
 
     #[wasm_bindgen_test]
