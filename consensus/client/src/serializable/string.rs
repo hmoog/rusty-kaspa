@@ -228,6 +228,12 @@ impl From<CovenantBinding> for SerializableCovenantBinding {
     }
 }
 
+impl From<SerializableCovenantBinding> for CovenantBinding {
+    fn from(covenant: SerializableCovenantBinding) -> Self {
+        Self::with_address_key(covenant.authorizing_input, covenant.covenant_id, covenant.address_key)
+    }
+}
+
 impl TryFrom<SerializableCovenantBinding> for cctx::CovenantBinding {
     type Error = Error;
     fn try_from(covenant: SerializableCovenantBinding) -> Result<Self> {
@@ -276,10 +282,7 @@ impl TryFrom<SerializableTransactionOutput> for cctx::TransactionOutput {
 impl TryFrom<&SerializableTransactionOutput> for TransactionOutput {
     type Error = Error;
     fn try_from(output: &SerializableTransactionOutput) -> Result<Self> {
-        let covenant = output
-            .covenant
-            .as_ref()
-            .map(|covenant| CovenantBinding::with_address_key(covenant.authorizing_input, covenant.covenant_id, covenant.address_key));
+        let covenant = output.covenant.clone().map(CovenantBinding::from);
 
         Ok(TransactionOutput::new(output.value.parse()?, output.script_public_key.clone(), covenant))
     }
