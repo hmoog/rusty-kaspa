@@ -1083,6 +1083,10 @@ impl ConsensusApi for Consensus {
     }
 
     fn resolve_static_address(&self, static_address: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
+        // No output carries a static address before the activation
+        if !self.config.params.static_addresses_activation.is_active(self.get_virtual_daa_score()) {
+            return None;
+        }
         let virtual_read = self.virtual_stores.read();
         let outpoint = virtual_read.utxo_set.resolve_static_address(&static_address)?;
         let entry = UtxoView::get(&virtual_read.utxo_set, &outpoint)?;
