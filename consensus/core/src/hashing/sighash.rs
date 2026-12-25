@@ -836,4 +836,22 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_address_key_is_signed() {
+        use crate::tx::CovenantBinding;
+
+        let binding = CovenantBinding::new(0, Hash::from_u64_word(1));
+        let claim = CovenantBinding { address_key: Some(Hash::from_u64_word(2)), ..binding };
+        let signature_hash = |covenant: CovenantBinding| {
+            let script_public_key = ScriptPublicKey::new(0, SmallVec::from_vec(vec![1, 2, 3]));
+            let input = TransactionInput::new_with_compute_budget(TransactionOutpoint::new(Hash::from_u64_word(3), 0), vec![], 0, 0);
+            let output = TransactionOutput::with_covenant(1564, script_public_key.clone(), Some(covenant));
+            let tx = Transaction::new(2, vec![input], vec![output], 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+            let entries = vec![UtxoEntry::new(2000, script_public_key, 0, false, Some(binding.covenant_id))];
+            calc_schnorr_signature_hash(&PopulatedTransaction::new(&tx, entries), 0, SIG_HASH_ALL, &SigHashReusedValuesUnsync::new())
+        };
+
+        assert_ne!(signature_hash(binding), signature_hash(claim));
+    }
 }

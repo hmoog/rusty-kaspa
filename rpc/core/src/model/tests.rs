@@ -14,6 +14,46 @@ fn malformed_script_public_key_in_transaction_output_returns_error() {
     assert_eq!(output.script_public_key.script(), &[0x51]);
 }
 
+/// The wRPC serializers of an entry and of a covenant binding return the field they gained with static addresses,
+/// and read the encoding of the version before it as one without that field.
+#[test]
+fn wrpc_serializers_read_the_version_before_static_addresses() {
+    use crate::model::{RpcCovenantBinding, RpcUtxoEntry};
+    use kaspa_consensus_core::tx::{CovenantBinding, ScriptPublicKey};
+    use kaspa_hashes::Hash;
+    use workflow_serializer::prelude::{Deserializer, Serializer};
+
+    let covenant_id = Hash::from_bytes([7; 32]);
+    let entry = RpcUtxoEntry {
+        amount: 1,
+        script_public_key: ScriptPublicKey::from_vec(0, vec![0x51]),
+        block_daa_score: 2,
+        is_coinbase: false,
+        covenant_id: Some(covenant_id),
+        is_static_address: true,
+    };
+    let mut bytes = Vec::new();
+    Serializer::serialize(&entry, &mut bytes).unwrap();
+    assert!(<RpcUtxoEntry as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap().is_static_address);
+
+    // An entry of version 2 ends with its covenant id
+    bytes[0] = 2;
+    bytes.pop();
+    let entry = <RpcUtxoEntry as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap();
+    assert_eq!((entry.covenant_id, entry.is_static_address), (Some(covenant_id), false));
+
+    let claim = RpcCovenantBinding(CovenantBinding::claim(3, covenant_id, Hash::from_bytes([8; 32])));
+    let mut bytes = Vec::new();
+    Serializer::serialize(&claim, &mut bytes).unwrap();
+    assert_eq!(<RpcCovenantBinding as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap().0, claim.0);
+
+    // A binding of version 1 ends with its covenant id
+    bytes[0] = 1;
+    bytes.truncate(bytes.len() - 33);
+    let binding = <RpcCovenantBinding as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap().0;
+    assert_eq!(binding, CovenantBinding { address_key: None, ..claim.0 });
+}
+
 #[cfg(test)]
 mod mockery {
 
