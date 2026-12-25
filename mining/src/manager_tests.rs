@@ -553,10 +553,10 @@ mod tests {
     }
 
     /// test_spend_of_static_address_from_new_parent verifies that a transaction spends an entry marked as carrying a
-    /// static address when the output of its parent continues one, and an entry that is not marked when the output
-    /// continues an ordinary covenant id: for a parent that arrives after it, in a block or in the mempool, for a
-    /// parent in a block that arrives while the transaction still waits for another parent, and for a parent that is
-    /// in the mempool before it.
+    /// static address when the output of its parent continues or claims one, and an entry that is not marked when the
+    /// output continues an ordinary covenant id: for a parent that arrives after it, in a block or in the mempool, for
+    /// a parent in a block that arrives while the transaction still waits for another parent, and for a parent that
+    /// is in the mempool before it.
     #[test]
     fn test_spend_of_static_address_from_new_parent() {
         #[derive(Debug, Clone, Copy)]
@@ -568,14 +568,18 @@ mod tests {
         }
 
         let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
-        let bindings = [(claim, true), (CovenantBinding::new(0, claim.covenant_id), false)];
+        let successor = CovenantBinding::new(0, claim.covenant_id);
+        let claim_under_it = CovenantBinding::claim(0, claim.covenant_id, Hash::from_u64_word(3));
+        // The binding of the output the consensus knows, the one of the output a parent spends it into, and whether
+        // the output of the parent carries a static address
+        let bindings = [(claim, successor, true), (successor, successor, false), (successor, claim_under_it, true)];
         let arrivals = [
             ParentArrival::LaterInBlock,
             ParentArrival::LaterInBlockBeforeOtherParent,
             ParentArrival::LaterInMempool,
             ParentArrival::AlreadyInMempool,
         ];
-        for ((binding, is_static_address), parent_arrival) in bindings.into_iter().cartesian_product(arrivals) {
+        for ((binding, parent_binding, is_static_address), parent_arrival) in bindings.into_iter().cartesian_product(arrivals) {
             let consensus = Arc::new(ConsensusMock::new());
             let mining_manager = default_mining_manager();
 
@@ -587,16 +591,16 @@ mod tests {
             first_tx.finalize();
             consensus.add_transaction(first_tx.clone(), 1);
 
-            // A transaction passes the covenant id to its output, which a child spends
-            let continue_id = |parent: &Transaction| {
+            // A parent spends that output into one with its binding, whose covenant id a child passes on
+            let spend_into = |parent: &Transaction, binding: CovenantBinding| {
                 let mut tx = create_transaction(parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
                 tx.version = TX_VERSION_STATIC_ADDRESSES;
-                tx.outputs[0].covenant = Some(CovenantBinding::new(0, claim.covenant_id));
+                tx.outputs[0].covenant = Some(binding);
                 tx.finalize();
                 tx
             };
-            let parent = continue_id(&first_tx);
-            let mut child = continue_id(&parent);
+            let parent = spend_into(&first_tx, parent_binding);
+            let mut child = spend_into(&parent, CovenantBinding::new(0, parent_binding.covenant_id));
 
             // A parent without a covenant id, which one of the children spends as its second input
             let funding_tx = create_transaction_without_input(vec![600 * SOMPI_PER_KASPA]);
@@ -627,7 +631,7 @@ mod tests {
                 }
                 ParentArrival::LaterInBlockBeforeOtherParent => {
                     insert(&child);
-                    // A block brings the parent that passes the covenant id on, and the child waits for its other parent
+                    // A block brings the parent with the bound output, and the child waits for its other parent
                     consensus.add_transaction(parent.clone(), 1);
                     let block_transactions = build_block_transactions(once(&parent));
                     let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
@@ -650,7 +654,7 @@ mod tests {
             assert_eq!(
                 child.entries[0].as_ref().expect("the entry of the parent output").is_static_address,
                 is_static_address,
-                "({parent_arrival:?}) the entry of an output should be marked if and only if it continues a static address"
+                "({parent_arrival:?}) the entry of an output should be marked if and only if it carries a static address"
             );
         }
     }
