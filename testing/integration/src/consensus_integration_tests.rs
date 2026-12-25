@@ -3003,10 +3003,21 @@ fn init_static_address_consensus(
     initial_utxo_collection: &[(TransactionOutpoint, UtxoEntry)],
     activation: ForkActivation,
 ) -> (TestConsensus, Vec<std::thread::JoinHandle<()>>, Hash) {
+    init_static_address_consensus_with_window(initial_utxo_collection, activation, DEVNET_PARAMS.difficulty_window_size)
+}
+
+/// Starts the consensus of [`init_static_address_consensus`] with a difficulty window of the given number of sampled
+/// blocks.
+fn init_static_address_consensus_with_window(
+    initial_utxo_collection: &[(TransactionOutpoint, UtxoEntry)],
+    activation: ForkActivation,
+    difficulty_window_size: usize,
+) -> (TestConsensus, Vec<std::thread::JoinHandle<()>>, Hash) {
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.static_addresses_activation = activation;
+            p.difficulty_window_size = difficulty_window_size;
             let mut genesis_multiset = MuHash::new();
             initial_utxo_collection.iter().for_each(|(outpoint, utxo)| {
                 genesis_multiset.add_utxo(outpoint, utxo);
@@ -3270,6 +3281,95 @@ async fn static_address_activation_test() {
     let status = consensus.add_utxo_valid_block_with_parents(200.into(), vec![last], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(consensus.get_header(200.into()).unwrap().daa_score, activation_daa_score);
+
+    consensus.shutdown(wait_handles);
+}
+
+/// Tests that a chain block below the activation DAA score accepts a claim from a block it merges, whose own DAA score
+/// is at the activation: the merged block counts blocks towards its score that are too old to count for the chain
+/// block. The address is resolved and reported with its mark while the virtual block is below the activation, where
+/// the mempool does not know version 2.
+#[tokio::test]
+async fn static_address_activation_in_merged_block_test() {
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
+    use kaspa_consensus_core::tx::{CovenantBinding, TransactionType};
+
+    init_allocator_with_default_settings();
+
+    // A block counts a block of its mergeset towards its DAA score unless the blue score of that block is more than
+    // this window below its own
+    const WINDOW: u64 = 200;
+
+    let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
+    let parent_covenant_id = Hash::from_bytes([0x50; 32]);
+    let parent_outpoint = TransactionOutpoint::new(1.into(), 0);
+    let amount = 100 * SOMPI_PER_KASPA;
+    let initial_utxo_collection = [(parent_outpoint, UtxoEntry::new(amount, op_true_spk.clone(), 0, false, Some(parent_covenant_id)))];
+
+    // The chain block that merges the claim will have a DAA score 237 above the one of genesis, and the block that
+    // holds the claim one 244 above it
+    let activation_daa_score = DEVNET_PARAMS.genesis.daa_score + 241;
+    let (consensus, wait_handles, genesis) = init_static_address_consensus_with_window(
+        &initial_utxo_collection,
+        ForkActivation::new(activation_daa_score),
+        (WINDOW / DEVNET_PARAMS.difficulty_sample_rate()) as usize,
+    );
+    let daa_score = |block: Hash| consensus.get_header(block).unwrap().daa_score;
+
+    // The selected chain, longer than the window, and fourteen blocks on block 33 that no chain block merges
+    let mut tip = genesis;
+    for i in 1..=235u64 {
+        consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await.unwrap();
+        tip = i.into();
+    }
+    let old_blocks: Vec<Hash> = (1001..=1014u64).map(Hash::from).collect();
+    for &old_block in old_blocks.iter() {
+        consensus.add_utxo_valid_block_with_parents(old_block, vec![33.into()], vec![]).await.unwrap();
+    }
+
+    // The virtual block is below the activation, so the mempool validation of the claim stops at its version, before
+    // it fills in the storage mass. The mass is set here from the entry the claim spends.
+    let binding = CovenantBinding::claim(0, parent_covenant_id, Hash::from_bytes([0x5a; 32]));
+    let output = TransactionOutput::with_covenant(amount - 5000, op_true_spk.clone(), Some(binding));
+    let (claim_tx, result) = build_and_validate(&consensus, TX_VERSION_STATIC_ADDRESSES, vec![parent_outpoint], vec![output], 0);
+    assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)));
+    let mut claim_tx = MutableTransaction::from_tx(claim_tx);
+    consensus.populate_mempool_transaction(&mut claim_tx).unwrap();
+    claim_tx.tx.set_storage_mass(consensus.calculate_transaction_contextual_masses(&claim_tx).unwrap().storage_mass);
+    let claim_tx = claim_tx.tx.unwrap_or_clone();
+    let claim_outpoint = TransactionOutpoint::new(claim_tx.id(), 0);
+
+    // A block on block 230 merges the old blocks, which lie within its window: with them its DAA score is at the
+    // activation, and the claim in it is valid. The virtual block merges that block from the tip of the chain, where
+    // the old blocks lie below the window, and accepts the claim.
+    let claim_block = Hash::from(2000u64);
+    let mut parents = vec![Hash::from(230u64)];
+    parents.extend(old_blocks);
+    consensus.add_utxo_valid_block_with_parents(claim_block, parents, vec![claim_tx.clone()]).await.unwrap();
+    assert!(daa_score(claim_block) >= activation_daa_score);
+    assert!(consensus.get_virtual_daa_score() < activation_daa_score);
+    assert_eq!(consensus.resolve_static_address(binding.covenant_id).map(|(outpoint, _)| outpoint), Some(claim_outpoint));
+
+    // A version 1 transaction ends the address in the next block, and a block on the tip of the chain merges both
+    let (end_tx, result) = build_and_validate(
+        &consensus,
+        TX_VERSION_TOCCATA,
+        vec![claim_outpoint],
+        vec![TransactionOutput::new(claim_tx.outputs[0].value - 5000, op_true_spk.clone())],
+        0,
+    );
+    result.unwrap();
+    consensus.add_utxo_valid_block_with_parents(2001.into(), vec![claim_block], vec![end_tx.clone()]).await.unwrap();
+    let merging_block = Hash::from(3000u64);
+    let status = consensus.add_utxo_valid_block_with_parents(merging_block, vec![235.into(), 2001.into()], vec![]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    assert_eq!(consensus.get_sink(), merging_block);
+    assert!(daa_score(merging_block) < activation_daa_score);
+    assert!(consensus.resolve_static_address(binding.covenant_id).is_none());
+
+    // The output that its mergeset created and spent is reported with its mark
+    let result = consensus.get_transactions_by_accepting_block(merging_block, None, TransactionType::SignableTransaction).unwrap();
+    assert_eq!(input_marks(&result, &end_tx), [true]);
 
     consensus.shutdown(wait_handles);
 }
