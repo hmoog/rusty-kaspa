@@ -55,6 +55,7 @@ use kaspa_consensus_core::{
     blockhash::BlockHashExtensions,
     blockstatus::BlockStatus,
     coinbase::MinerData,
+    config::params::ForkActivation,
     daa_score_timestamp::DaaScoreTimestamp,
     errors::{
         coinbase::CoinbaseResult,
@@ -1083,8 +1084,8 @@ impl ConsensusApi for Consensus {
     }
 
     fn resolve_static_address(&self, static_address: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
-        // No output carries a static address before the activation
-        if !self.config.params.static_addresses_activation.is_active(self.get_virtual_daa_score()) {
+        // No output carries a static address on a network that never activates them
+        if self.config.params.static_addresses_activation == ForkActivation::never() {
             return None;
         }
         let virtual_read = self.virtual_stores.read();
