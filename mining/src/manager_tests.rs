@@ -473,9 +473,10 @@ mod tests {
         }
     }
 
-    /// test_replacement_of_a_spend_and_a_claim verifies that a transaction which spends the output of one mempool
-    /// transaction and claims the address of another conflicts with both: it replaces both where the policy lets a
-    /// transaction replace several, and is refused where the policy forbids a replacement or asks for exactly one.
+    /// test_replacement_of_a_spend_and_a_claim verifies that a transaction which spends the output one mempool
+    /// transaction spends and claims the address another one claims conflicts with both: it replaces both where the
+    /// policy lets a transaction replace several, and is refused where the policy forbids a replacement or asks for
+    /// exactly one.
     #[test]
     fn test_replacement_of_a_spend_and_a_claim() {
         for (priority, orphan, rbf_policy) in all_priority_orphan_rbf_policy_combinations() {
@@ -493,7 +494,8 @@ mod tests {
             claimer.outputs[0].covenant = Some(claim);
             claimer.finalize();
 
-            // The replacement spends the output of the first and claims the address of the second, at ten times the fee
+            // The replacement spends the output the first spends and claims the address the second claims, at ten times
+            // the fee
             let mut replacement = spender.clone();
             replacement.version = TX_VERSION_STATIC_ADDRESSES;
             replacement.outputs[0].value -= 9 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
