@@ -42,6 +42,7 @@ use kaspa_consensus_core::pruning::PruningProofMetadata;
 use kaspa_consensus_core::sign::sign;
 use kaspa_consensus_core::subnets::{SUBNETWORK_ID_NATIVE, SubnetworkId};
 use kaspa_consensus_core::trusted::{ExternalGhostdagData, TrustedBlock};
+use kaspa_consensus_core::tx::TransactionQueryResult;
 use kaspa_consensus_core::tx::{
     MutableTransaction, ScriptPublicKey, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry,
 };
@@ -3025,6 +3026,14 @@ fn init_static_address_consensus(
     (consensus, wait_handles, config.genesis.hash)
 }
 
+/// Returns, for each input of the transaction, whether the transaction query reports the entry it spends as one that
+/// carries a static address.
+fn input_marks(result: &TransactionQueryResult, tx: &Transaction) -> Vec<bool> {
+    let TransactionQueryResult::SignableTransaction(populated_txs) = result else { panic!("expected populated transactions") };
+    let populated_tx = populated_txs.iter().find(|populated_tx| populated_tx.tx.id() == tx.id()).unwrap();
+    populated_tx.entries.iter().map(|entry| entry.as_ref().unwrap().is_static_address).collect()
+}
+
 /// Tests static addresses from claim to end:
 /// 1. An output of a version 2 transaction claims the address its authorizing input's covenant grants under an address key
 /// 2. No second claim is accepted while an unspent output carries the address
@@ -3440,7 +3449,7 @@ async fn static_address_spend_test() {
 async fn static_address_mergeset_test() {
     use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
     use kaspa_consensus_core::hashing::covenant_id::static_address;
-    use kaspa_consensus_core::tx::{CovenantBinding, TransactionQueryResult, TransactionType};
+    use kaspa_consensus_core::tx::{CovenantBinding, TransactionType};
 
     init_allocator_with_default_settings();
 
@@ -3564,11 +3573,6 @@ async fn static_address_mergeset_test() {
     // address spends an output which carried it on from before the mergeset. Of the outputs the last two transactions
     // spend, the first carried the address claimed in the mergeset, the second an ordinary covenant id, and the third
     // the second address, which no output carries before or after the mergeset.
-    let input_marks = |result: &TransactionQueryResult, tx: &Transaction| -> Vec<bool> {
-        let TransactionQueryResult::SignableTransaction(populated_txs) = result else { panic!("expected populated transactions") };
-        let populated_tx = populated_txs.iter().find(|populated_tx| populated_tx.tx.id() == tx.id()).unwrap();
-        populated_tx.entries.iter().map(|entry| entry.as_ref().unwrap().is_static_address).collect()
-    };
     let result = consensus.get_transactions_by_accepting_block(40.into(), None, TransactionType::SignableTransaction).unwrap();
     assert_eq!(input_marks(&result, &end_tx), [true]);
     assert_eq!(input_marks(&result, &pass_tx), [true, false, true]);
@@ -3580,28 +3584,30 @@ async fn static_address_mergeset_test() {
         .unwrap();
     assert_eq!(input_marks(&result, &second_pass_tx), [true, false, true]);
 
-    // Block 60 merges two blocks that pass the address on, next to a longer chain of empty blocks. No transaction of
-    // its mergeset claims the address, so the mark of the output which the mergeset created and spent comes from the
-    // outputs that carry the address into the mergeset and out of it.
+    // Block 60 merges two blocks next to a longer chain of empty blocks: the first passes the address on, and the
+    // second ends it. No transaction of its mergeset claims the address and no output carries it afterwards, so the
+    // mark of the output which the mergeset created and spent comes from the output that carried the address into the
+    // mergeset. A query that names the spending transaction alone reports the same.
     let mut tip = Hash::from(40u64);
     for i in 41..=43u64 {
         consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await.unwrap();
         tip = i.into();
     }
-    let carry = |previous: &Transaction| {
-        let output = bound(previous.outputs[0].value - fee, CovenantBinding::new(0, address));
-        build(vec![TransactionOutpoint::new(previous.id(), 0)], vec![output])
-    };
-    let carry_tx = carry(&second_pass_tx);
+    let carry_tx = build(vec![last_outpoint], vec![bound(second_pass_tx.outputs[0].value - fee, CovenantBinding::new(0, address))]);
     consensus.add_utxo_valid_block_with_parents(50.into(), vec![40.into()], vec![carry_tx.clone()]).await.unwrap();
-    let second_carry_tx = carry(&carry_tx);
-    consensus.add_utxo_valid_block_with_parents(51.into(), vec![50.into()], vec![second_carry_tx.clone()]).await.unwrap();
+    let last_tx = build(
+        vec![TransactionOutpoint::new(carry_tx.id(), 0)],
+        vec![TransactionOutput::new(carry_tx.outputs[0].value - fee, op_true_spk.clone())],
+    );
+    consensus.add_utxo_valid_block_with_parents(51.into(), vec![50.into()], vec![last_tx.clone()]).await.unwrap();
     let status = consensus.add_utxo_valid_block_with_parents(60.into(), vec![43.into(), 51.into()], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(consensus.get_sink(), Hash::from(60u64));
-    assert_eq!(holder(), Some(TransactionOutpoint::new(second_carry_tx.id(), 0)));
-    let result = consensus.get_transactions_by_accepting_block(60.into(), None, TransactionType::SignableTransaction).unwrap();
-    assert_eq!(input_marks(&result, &second_carry_tx), [true]);
+    assert_eq!(holder(), None);
+    for tx_ids in [None, Some(vec![last_tx.id()])] {
+        let result = consensus.get_transactions_by_accepting_block(60.into(), tx_ids, TransactionType::SignableTransaction).unwrap();
+        assert_eq!(input_marks(&result, &last_tx), [true]);
+    }
 
     consensus.shutdown(wait_handles);
 }
