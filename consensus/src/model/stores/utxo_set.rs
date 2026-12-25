@@ -130,12 +130,15 @@ impl DbUtxoSetStore {
     /// Moves each static address the diff touches to the output that carries it after the diff, if the store keeps
     /// the index.
     ///
-    /// The addresses of the removed outputs are deleted before the addresses of the added ones are written, so
-    /// an address that passes from one output to the next ends at the next.
+    /// The address of a removed output is deleted unless an added output carries it, whose outpoint then replaces
+    /// the one in its row.
     fn write_static_addresses_diff(&self, mut writer: impl DbWriter, utxo_diff: &impl ImmutableUtxoDiff) -> Result<(), StoreError> {
         let Some(index) = &self.static_addresses else { return Ok(()) };
-        index.delete_many(&mut writer, &mut utxo_diff.removed().static_addresses().map(|(static_address, _)| static_address))?;
-        index.write_many(&mut writer, &mut utxo_diff.added().static_addresses())?;
+        let (removed, added) = (utxo_diff.removed(), utxo_diff.added());
+        let mut ended =
+            removed.static_addresses().map(|(static_address, _)| static_address).filter(|a| added.resolve_static_address(a).is_none());
+        index.delete_many(&mut writer, &mut ended)?;
+        index.write_many(&mut writer, &mut added.static_addresses())?;
         Ok(())
     }
 
