@@ -624,18 +624,14 @@ impl MiningManager {
 
     /// Marks the entries that carry a static address in transactions that left the orphan pool. The pool builds the
     /// entry of an output from its transaction, and a transaction of a block comes without the entries of its inputs,
-    /// so the virtual UTXO set tells which of its outputs continue a static address.
+    /// so the virtual UTXO set tells whether the covenant id of an output it continues is a static address.
     fn mark_static_addresses(consensus: &dyn ConsensusApi, transactions: &mut [MutableTransaction]) {
-        for mtx in transactions.iter_mut() {
-            for (input, entry) in mtx.tx.inputs.iter().zip(mtx.entries.iter_mut()) {
-                if let Some(entry) = entry
-                    && let Some(covenant_id) = entry.covenant_id
-                    && !entry.is_static_address
-                    && entry.block_daa_score == UNACCEPTED_DAA_SCORE
-                {
-                    entry.is_static_address =
-                        consensus.resolve_static_address(covenant_id).is_some_and(|(outpoint, _)| outpoint == input.previous_outpoint);
-                }
+        for entry in transactions.iter_mut().flat_map(|mtx| mtx.entries.iter_mut().flatten()) {
+            if let Some(covenant_id) = entry.covenant_id
+                && !entry.is_static_address
+                && entry.block_daa_score == UNACCEPTED_DAA_SCORE
+            {
+                entry.is_static_address = consensus.resolve_static_address(covenant_id).is_some();
             }
         }
     }
