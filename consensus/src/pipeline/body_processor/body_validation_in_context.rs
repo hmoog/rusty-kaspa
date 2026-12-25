@@ -28,8 +28,7 @@ impl BlockBodyProcessor {
         self.check_block_transaction_versions(block)
     }
 
-    /// Checks the version of each transaction against the DAA score of the block, the one header-contextual check
-    /// of a transaction that needs the header of its block alone.
+    /// Checks the version of each transaction against the DAA score in the header of its block.
     fn check_block_transaction_versions(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
         for tx in block.transactions.iter() {
             if let Err(e) = self.transaction_validator.check_transaction_version(tx, block.header.daa_score) {
