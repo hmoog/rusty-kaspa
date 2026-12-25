@@ -39,7 +39,7 @@ impl UtxoCollection {
     }
 
     /// Inserts the entry under the outpoint unless the collection holds one under it, and returns whether it did.
-    pub fn insert_if_vacant(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> bool {
+    pub(crate) fn insert_if_vacant(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> bool {
         let Entry::Vacant(vacant) = self.entries.entry(outpoint) else { return false };
         if let Some(static_address) = entry.static_address() {
             let carrier = self.static_addresses.insert(static_address, outpoint);
