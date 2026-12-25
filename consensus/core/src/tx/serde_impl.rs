@@ -123,8 +123,14 @@ struct TxOutputV0Owned {
 struct TxOutputV1Owned {
     value: u64,
     script_public_key: ScriptPublicKey,
-    #[serde(default)]
-    covenant: Option<CovenantBindingV1>,
+    #[serde(default, deserialize_with = "deserialize_covenant_v1")]
+    covenant: Option<CovenantBinding>,
+}
+
+/// Decodes the covenant binding of a v1 output into the type of an output, so that the outputs of a transaction
+/// are converted in the allocation they were decoded into.
+fn deserialize_covenant_v1<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<CovenantBinding>, D::Error> {
+    Ok(Option::<CovenantBindingV1>::deserialize(deserializer)?.map(Into::into))
 }
 
 #[derive(Deserialize)]
@@ -178,7 +184,7 @@ impl From<CovenantBindingV1> for CovenantBinding {
 
 impl From<TxOutputV1Owned> for TransactionOutput {
     fn from(value: TxOutputV1Owned) -> Self {
-        Self { value: value.value, script_public_key: value.script_public_key, covenant: value.covenant.map(Into::into) }
+        Self { value: value.value, script_public_key: value.script_public_key, covenant: value.covenant }
     }
 }
 
