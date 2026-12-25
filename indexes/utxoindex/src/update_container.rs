@@ -129,4 +129,21 @@ mod tests {
         assert!(changes.covenant_utxo_changes.added.is_empty());
         assert!(changes.covenant_utxo_changes.removed.is_empty());
     }
+
+    #[test]
+    fn test_static_address_mark_built_from_diff() {
+        let address = Hash::from_slice(&[1u8; 32]);
+        let marked = |amount: u64, daa_score: u64| utxo_entry(amount, daa_score, Some(address)).with_static_address(true);
+        let diff = UtxoDiff::new(
+            UtxoCollection::from_iter([(TransactionOutpoint::new(Hash::from_u64_word(1), 0), marked(100, 2))]),
+            UtxoCollection::from_iter([(TransactionOutpoint::new(Hash::from_u64_word(2), 0), marked(200, 1))]),
+        );
+
+        let mut changes = UtxoIndexChanges::new();
+        changes.update_utxo_diff(diff, false);
+        for side in [&changes.utxo_changes.added, &changes.utxo_changes.removed] {
+            let marks = side[&ScriptPublicKey::from_vec(0, vec![0x01])].values().map(|entry| entry.is_static_address);
+            assert_eq!(marks.collect::<Vec<_>>(), [true]);
+        }
+    }
 }

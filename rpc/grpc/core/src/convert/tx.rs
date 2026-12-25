@@ -529,6 +529,11 @@ mod tests {
 
         let decoded = kaspa_rpc_core::RpcCovenantBinding::try_from(&wire).unwrap();
         assert_eq!(decoded.0, binding);
+
+        let nullable = kaspa_rpc_core::RpcNullableCovenantBinding(Some(kaspa_rpc_core::RpcCovenantBinding(binding)));
+        let wire: protowire::RpcCovenantBinding = (&nullable).into();
+        let decoded = kaspa_rpc_core::RpcNullableCovenantBinding::try_from(&wire).unwrap();
+        assert_eq!(decoded.0.unwrap().0, binding);
     }
 
     #[test]
@@ -553,5 +558,12 @@ mod tests {
         assert_eq!(decoded.address, None);
         assert_eq!(decoded.outpoint, entry.outpoint);
         assert_eq!(decoded.utxo_entry, entry.utxo_entry);
+
+        // The entry of a transaction query keeps the mark in both of its wire forms
+        let optional = kaspa_rpc_core::RpcOptionalUtxoEntry::from(kaspa_consensus_core::tx::UtxoEntry::from(entry.utxo_entry));
+        let wire: protowire::RpcOptionalUtxoEntry = (&optional).into();
+        assert_eq!(kaspa_rpc_core::RpcOptionalUtxoEntry::try_from(&wire).unwrap(), optional);
+        let wire: protowire::RpcUtxoEntry = (&optional).into();
+        assert!(kaspa_rpc_core::RpcOptionalUtxoEntry::try_from(&wire).unwrap().is_static_address);
     }
 }

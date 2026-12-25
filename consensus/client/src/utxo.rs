@@ -566,20 +566,27 @@ mod tests {
         let exported = utxo.to_js_object().expect("to_js_object should succeed");
         assert!(exported.get_bool("isStaticAddress").expect("isStaticAddress should be present"));
 
-        let object = Object::new();
-        let outpoint = Object::new();
-        outpoint.set("transactionId", &utxo.outpoint.transaction_id().to_string().into()).unwrap();
-        outpoint.set("index", &utxo.outpoint.index().into()).unwrap();
-        object.set("outpoint", &outpoint.into()).unwrap();
-        object.set("amount", &JsValue::from(utxo.amount)).unwrap();
-        object.set("scriptPublicKey", &workflow_wasm::serde::to_value(&utxo.script_public_key).unwrap()).unwrap();
-        object.set("blockDaaScore", &JsValue::from(utxo.block_daa_score)).unwrap();
-        object.set("isCoinbase", &utxo.is_coinbase.into()).unwrap();
-        object.set("covenantId", &covenant_id.to_string().into()).unwrap();
-        object.set("isStaticAddress", &utxo.is_static_address.into()).unwrap();
+        // The entry is read from the fields of the object or from those of its `utxoEntry`
+        for nested in [false, true] {
+            let object = Object::new();
+            let outpoint = Object::new();
+            outpoint.set("transactionId", &utxo.outpoint.transaction_id().to_string().into()).unwrap();
+            outpoint.set("index", &utxo.outpoint.index().into()).unwrap();
+            object.set("outpoint", &outpoint.into()).unwrap();
+            let entry = if nested { Object::new() } else { object.clone() };
+            entry.set("amount", &JsValue::from(utxo.amount)).unwrap();
+            entry.set("scriptPublicKey", &workflow_wasm::serde::to_value(&utxo.script_public_key).unwrap()).unwrap();
+            entry.set("blockDaaScore", &JsValue::from(utxo.block_daa_score)).unwrap();
+            entry.set("isCoinbase", &utxo.is_coinbase.into()).unwrap();
+            entry.set("covenantId", &covenant_id.to_string().into()).unwrap();
+            entry.set("isStaticAddress", &utxo.is_static_address.into()).unwrap();
+            if nested {
+                object.set("utxoEntry", &entry.into()).unwrap();
+            }
 
-        let reference = UtxoEntryReference::try_owned_from(object).expect("try_cast_from should accept isStaticAddress");
-        assert!(reference.as_ref().is_static_address);
+            let reference = UtxoEntryReference::try_owned_from(object).expect("try_cast_from should accept isStaticAddress");
+            assert!(reference.as_ref().is_static_address);
+        }
     }
 
     #[wasm_bindgen_test]

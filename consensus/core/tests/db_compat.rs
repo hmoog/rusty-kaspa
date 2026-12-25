@@ -200,6 +200,10 @@ fn address_key_is_encoded_from_version_2_on() {
     let v2_claim = serde_json::to_value(tx(2, claim)).unwrap();
     assert!(v1["outputs"][0]["covenant"].get("addressKey").is_none());
     assert!(v2_claim["outputs"][0]["covenant"]["addressKey"].is_string());
+    let mut v1_with_key = v1.clone();
+    v1_with_key["outputs"][0]["covenant"]["addressKey"] = v2_claim["outputs"][0]["covenant"]["addressKey"].clone();
     assert_eq!(serde_json::from_value::<Transaction>(v1).unwrap(), tx(1, binding));
     assert_eq!(serde_json::from_value::<Transaction>(v2_claim).unwrap(), tx(2, claim));
+    // A key in the binding of a version 1 transaction is not read
+    assert_eq!(serde_json::from_value::<Transaction>(v1_with_key).unwrap(), tx(1, binding));
 }

@@ -14,12 +14,12 @@ fn malformed_script_public_key_in_transaction_output_returns_error() {
     assert_eq!(output.script_public_key.script(), &[0x51]);
 }
 
-/// The wRPC serializers of an entry and of a covenant binding return the field they gained with static addresses,
-/// and read the encoding of the version before it as one without that field.
+/// The wRPC serializers of the two entries and of a covenant binding return the field they gained with static
+/// addresses, and read the encoding of the version before it as one without that field.
 #[test]
 fn wrpc_serializers_read_the_version_before_static_addresses() {
-    use crate::model::{RpcCovenantBinding, RpcUtxoEntry};
-    use kaspa_consensus_core::tx::{CovenantBinding, ScriptPublicKey};
+    use crate::model::{RpcCovenantBinding, RpcOptionalUtxoEntry, RpcUtxoEntry};
+    use kaspa_consensus_core::tx::{CovenantBinding, ScriptPublicKey, UtxoEntry};
     use kaspa_hashes::Hash;
     use workflow_serializer::prelude::{Deserializer, Serializer};
 
@@ -39,8 +39,26 @@ fn wrpc_serializers_read_the_version_before_static_addresses() {
     // An entry of version 2 ends with its covenant id
     bytes[0] = 2;
     bytes.pop();
-    let entry = <RpcUtxoEntry as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap();
-    assert_eq!((entry.covenant_id, entry.is_static_address), (Some(covenant_id), false));
+    let read = <RpcUtxoEntry as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap();
+    assert_eq!((read.covenant_id, read.is_static_address), (Some(covenant_id), false));
+
+    // So does the entry of a transaction query
+    let optional = RpcOptionalUtxoEntry::from(UtxoEntry::from(entry.clone()));
+    let mut bytes = Vec::new();
+    Serializer::serialize(&optional, &mut bytes).unwrap();
+    assert!(<RpcOptionalUtxoEntry as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap().is_static_address);
+    bytes[0] = 2;
+    bytes.pop();
+    let read = <RpcOptionalUtxoEntry as Deserializer>::deserialize(&mut bytes.as_slice()).unwrap();
+    assert_eq!((read.covenant_id, read.is_static_address), (Some(covenant_id), false));
+
+    // In JSON an entry of the version before has no field for the mark
+    let mut json = serde_json::to_value(&entry).unwrap();
+    json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
+    assert!(!serde_json::from_value::<RpcUtxoEntry>(json).unwrap().is_static_address);
+    let mut json = serde_json::to_value(&optional).unwrap();
+    json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
+    assert!(!serde_json::from_value::<RpcOptionalUtxoEntry>(json).unwrap().is_static_address);
 
     let claim = RpcCovenantBinding(CovenantBinding::claim(3, covenant_id, Hash::from_bytes([8; 32])));
     let mut bytes = Vec::new();
@@ -1935,4 +1953,36 @@ mod mockery {
             assert!(decoded.verbose_data.is_some());
         }
     }
+}
+
+/// The mark of a static address passes from an entry of the consensus and from a record of the UTXO index to the
+/// entries of the RPC, and from there to the entries of the consensus and of the SDK.
+#[test]
+fn conversions_keep_the_static_address_mark() {
+    use crate::convert::utxo::{ordered_covenant_utxo_set_into_rpc, ordered_utxo_set_into_rpc};
+    use crate::model::{RpcOptionalUtxoEntry, RpcTransactionOutpoint, RpcUtxoEntry, RpcUtxosByAddressesEntry};
+    use kaspa_addresses::Prefix;
+    use kaspa_consensus_core::tx::{ScriptPublicKey, TransactionOutpoint, UtxoEntry};
+    use kaspa_hashes::Hash;
+    use kaspa_index_core::indexed_utxos::{CompactUtxoEntry, UtxoEntryKeySuffixRecord};
+    use std::sync::Arc;
+
+    let covenant_id = Hash::from_bytes([7; 32]);
+    let script_public_key = ScriptPublicKey::from_vec(0, vec![0x51]);
+    let entry = UtxoEntry::new(1, script_public_key.clone(), 2, false, Some(covenant_id)).with_static_address(true);
+
+    let rpc_entry = RpcUtxoEntry::from(entry.clone());
+    assert_eq!(UtxoEntry::from(rpc_entry.clone()), entry);
+    assert_eq!(UtxoEntry::try_from(RpcOptionalUtxoEntry::from(entry.clone())).unwrap(), entry);
+
+    let outpoint = RpcTransactionOutpoint { transaction_id: covenant_id, index: 0 };
+    let response = RpcUtxosByAddressesEntry { address: None, outpoint, utxo_entry: rpc_entry };
+    assert!(kaspa_consensus_client::UtxoEntry::from(response).is_static_address);
+
+    let record = UtxoEntryKeySuffixRecord::new(2, TransactionOutpoint::new(covenant_id, 0));
+    let compact = CompactUtxoEntry::from(entry);
+    let by_address = Arc::new(vec![(script_public_key.clone(), vec![(record.clone(), compact)])]);
+    assert!(ordered_utxo_set_into_rpc(&by_address, Prefix::Simnet)[0].utxo_entry.is_static_address);
+    let by_covenant_id = Arc::new(vec![(covenant_id, script_public_key, record, compact)]);
+    assert!(ordered_covenant_utxo_set_into_rpc(&by_covenant_id, Prefix::Simnet)[0].utxo_entry.is_static_address);
 }

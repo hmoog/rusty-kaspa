@@ -573,10 +573,11 @@ mod tests {
 
         // Adding the output
         assert!(matches!(constructor(TX_VERSION_TOCCATA).output(output(claim)), Err(Error::Covenant)));
-        assert!(constructor(TX_VERSION_TOCCATA).output(output(successor)).is_ok());
+        let with_successor = constructor(TX_VERSION_TOCCATA).output(output(successor)).unwrap();
         let with_claim = constructor(TX_VERSION_STATIC_ADDRESSES).output(output(claim)).unwrap();
 
         // Combining two PSKTs
+        assert!((with_successor.clone().combiner() + with_successor).is_ok());
         assert!((with_claim.clone().combiner() + with_claim.clone()).is_ok());
         let below_version_2 = with_claim.set_tx_version(TX_VERSION_TOCCATA);
         assert!(matches!(below_version_2.clone().combiner() + below_version_2, Err(CombineError::Covenant)));
