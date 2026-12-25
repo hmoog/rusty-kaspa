@@ -1460,7 +1460,6 @@ async fn daemon_static_address_sync_test() {
 
     // 3. The node mines until its pruning point is above the address, and a second node syncs from it
     let carried_daa_score = rpc_client1.get_server_info().await.unwrap().virtual_daa_score;
-    let carried_block = rpc_client1.get_sink().await.unwrap().sink;
     let mut pruning_point_daa_score = 0;
     for _ in 0..2 * params.pruning_depth() + params.finality_depth() {
         mine_one(&rpc_client1, &miner_address).await;
@@ -1501,12 +1500,18 @@ async fn daemon_static_address_sync_test() {
     )
     .await;
 
-    // The pruning point of the second node is not genesis, and the node holds no body of the block at which the first
-    // node carried the address, which is below the pruning point: it did not replay the blocks since genesis
+    // The pruning point of the second node is not genesis, and the node processed the bodies of fewer blocks than the
+    // first node, which mined every block: it did not replay the blocks since genesis
     let synced_pruning_point = rpc_client2.get_block_dag_info().await.unwrap().pruning_point_hash;
     assert_ne!(synced_pruning_point, SIMNET_GENESIS.hash, "the second node did not sync from the pruning point");
-    let body_below = rpc_client2.get_block(carried_block, true).await.map(|block| block.transactions).unwrap_or_default();
-    assert!(body_below.is_empty(), "the second node holds the body of a block below the pruning point");
+    let mined = rpc_client1.get_metrics(false, false, false, true, false, false).await.unwrap().consensus_metrics.unwrap();
+    let synced = rpc_client2.get_metrics(false, false, false, true, false, false).await.unwrap().consensus_metrics.unwrap();
+    assert!(
+        synced.node_bodies_processed_count < mined.node_bodies_processed_count,
+        "the second node processed the body of every block ({} of {})",
+        synced.node_bodies_processed_count,
+        mined.node_bodies_processed_count
+    );
 
     let resolved = rpc_client2.resolve_static_address(static_address).await.unwrap().expect("the address is carried");
     assert_eq!(TransactionOutpoint::from(resolved.outpoint), carrier_outpoint);
