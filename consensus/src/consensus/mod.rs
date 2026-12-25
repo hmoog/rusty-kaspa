@@ -55,6 +55,7 @@ use kaspa_consensus_core::{
     blockhash::BlockHashExtensions,
     blockstatus::BlockStatus,
     coinbase::MinerData,
+    config::params::ForkActivation,
     daa_score_timestamp::DaaScoreTimestamp,
     errors::{
         coinbase::CoinbaseResult,
@@ -75,6 +76,7 @@ use kaspa_consensus_core::{
         ComputeCommit, MutableTransaction, Transaction, TransactionId, TransactionIndexType, TransactionOutpoint,
         TransactionQueryResult, TransactionType, UtxoEntry,
     },
+    utxo::utxo_view::UtxoView,
 };
 use kaspa_consensus_notify::root::ConsensusNotificationRoot;
 
@@ -1079,6 +1081,17 @@ impl ConsensusApi for Consensus {
         let virtual_stores = self.virtual_stores.read();
         let iter = virtual_stores.utxo_set.seek_iterator(from_outpoint, chunk_size, skip_first);
         iter.map(|item| item.unwrap()).collect()
+    }
+
+    fn resolve_static_address(&self, static_address: Hash) -> Option<(TransactionOutpoint, UtxoEntry)> {
+        // No output carries a static address on a network that never activates them
+        if self.config.params.static_addresses_activation == ForkActivation::never() {
+            return None;
+        }
+        let virtual_read = self.virtual_stores.read();
+        let outpoint = virtual_read.utxo_set.resolve_static_address(&static_address)?;
+        let entry = UtxoView::get(&virtual_read.utxo_set, &outpoint)?;
+        Some((outpoint, entry))
     }
 
     fn get_tips(&self) -> Vec<Hash> {

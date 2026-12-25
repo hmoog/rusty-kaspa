@@ -13,6 +13,7 @@ impl From<&UtxoEntry> for protowire::UtxoEntry {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id.map(|x| x.into()),
+            is_static_address: entry.is_static_address,
         }
     }
 }

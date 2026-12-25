@@ -23,6 +23,7 @@ const TS_COVENANT_BINDING: &'static str = r#"
 export interface ICovenantBinding {
     authorizingInput: number;
     covenantId: HexString;
+    addressKey?: HexString;
 }
 "#;
 
@@ -31,11 +32,12 @@ export interface ICovenantBinding {
 pub struct CovenantBindingInner {
     pub authorizing_input: u16,
     pub covenant_id: Hash,
+    pub address_key: Option<Hash>,
 }
 
 impl CovenantBindingInner {
     pub fn new(authorizing_input: u16, covenant_id: Hash) -> Self {
-        Self { authorizing_input, covenant_id }
+        Self { authorizing_input, covenant_id, address_key: None }
     }
 }
 
@@ -63,6 +65,11 @@ impl BorshDeserialize for CovenantBinding {
 impl CovenantBinding {
     pub fn inner(&self) -> MutexGuard<'_, CovenantBindingInner> {
         self.inner.lock().unwrap()
+    }
+
+    pub fn with_address_key(authorizing_input: u16, covenant_id: Hash, address_key: Option<Hash>) -> Self {
+        let inner = Arc::new(Mutex::new(CovenantBindingInner { authorizing_input, covenant_id, address_key }));
+        Self { inner }
     }
 }
 
@@ -94,24 +101,41 @@ impl CovenantBinding {
         self.inner().covenant_id
     }
 
+    #[wasm_bindgen(setter, js_name = addressKey)]
+    pub fn set_address_key(&mut self, v: Option<Hash>) {
+        self.inner().address_key = v;
+    }
+
+    #[wasm_bindgen(getter, js_name = addressKey)]
+    pub fn get_address_key(&self) -> Option<Hash> {
+        self.inner().address_key
+    }
+
     #[wasm_bindgen(js_name = toJSON)]
     pub fn to_js_object(&self) -> Result<Object, WasmError> {
         let obj = Object::new();
         obj.set("authorizingInput", &self.get_authorizing_input().into())?;
         obj.set("covenantId", &self.get_covenant_id().to_string().into())?;
+        if let Some(address_key) = self.get_address_key() {
+            obj.set("addressKey", &address_key.to_string().into())?;
+        }
         Ok(obj)
     }
 }
 
 impl From<CoreCovenantBinding> for CovenantBinding {
     fn from(covenant: CoreCovenantBinding) -> Self {
-        CovenantBinding::new(covenant.authorizing_input, covenant.covenant_id)
+        CovenantBinding::with_address_key(covenant.authorizing_input, covenant.covenant_id, covenant.address_key)
     }
 }
 
 impl From<CovenantBinding> for CoreCovenantBinding {
     fn from(covenant: CovenantBinding) -> Self {
-        CoreCovenantBinding::new(covenant.get_authorizing_input(), covenant.get_covenant_id())
+        CoreCovenantBinding {
+            authorizing_input: covenant.get_authorizing_input(),
+            covenant_id: covenant.get_covenant_id(),
+            address_key: covenant.get_address_key(),
+        }
     }
 }
 
@@ -126,7 +150,9 @@ impl TryCastFromJs for CovenantBinding {
             let Some(object) = Object::try_from(value.as_ref()) else { return Err(Self::Error::NotAnObject) };
             let authorizing_input = object.get_u16("authorizingInput")?;
             let covenant_id = object.get_value("covenantId")?.try_into_owned()?;
-            Ok(CovenantBinding::new(authorizing_input, covenant_id))
+            // The JSON of a binding without an address key has `null` in the field
+            let address_key = object.try_get_value("addressKey")?.filter(|v| !v.is_null()).map(|v| v.try_into_owned()).transpose()?;
+            Ok(CovenantBinding::with_address_key(authorizing_input, covenant_id, address_key))
         })
     }
 }
@@ -421,6 +447,43 @@ mod tests {
         let binding = CovenantBinding::try_owned_from(obj).expect("try_cast_from failed");
 
         assert_eq!(binding.get_authorizing_input(), 0);
+        assert_eq!(binding.get_covenant_id(), covenant_id);
+    }
+
+    #[wasm_bindgen_test]
+    fn test_covenant_binding_claim_plain() {
+        let parent_covenant_id = Hash::from_bytes([0xab; HASH_SIZE]);
+        let address_key = Hash::from_bytes([0xcd; HASH_SIZE]);
+        let static_address = crate::hash::js_static_address(&parent_covenant_id, &address_key);
+
+        let obj = Object::new();
+        obj.set("authorizingInput", &JsValue::from(0)).expect("set authorizingInput");
+        obj.set("covenantId", &JsValue::from_str(&static_address.to_string())).expect("set covenantId");
+        obj.set("addressKey", &JsValue::from_str(&address_key.to_string())).expect("set addressKey");
+
+        let binding = CovenantBinding::try_owned_from(obj).expect("try_cast_from failed");
+
+        assert_eq!(binding.get_address_key(), Some(address_key));
+        assert_eq!(CoreCovenantBinding::from(binding.clone()), CoreCovenantBinding::claim(0, parent_covenant_id, address_key));
+
+        let obj = binding.to_js_object().expect("to_js_object failed");
+        let address_key_out =
+            Hash::from_str(&obj.get_string("addressKey").expect("failed to get addressKey")).expect("failed to create Hash from str");
+        assert_eq!(address_key, address_key_out);
+    }
+
+    #[wasm_bindgen_test]
+    fn test_covenant_binding_plain_with_null_address_key() {
+        let covenant_id = Hash::from_bytes([0xab; HASH_SIZE]);
+
+        let obj = Object::new();
+        obj.set("authorizingInput", &JsValue::from(0)).expect("set authorizingInput");
+        obj.set("covenantId", &JsValue::from_str(&covenant_id.to_string())).expect("set covenantId");
+        obj.set("addressKey", &JsValue::NULL).expect("set addressKey");
+
+        let binding = CovenantBinding::try_owned_from(obj).expect("try_cast_from failed");
+
+        assert_eq!(binding.get_address_key(), None);
         assert_eq!(binding.get_covenant_id(), covenant_id);
     }
 

@@ -330,6 +330,14 @@ impl RpcApi for RpcCoreMock {
         Err(RpcError::NotImplemented)
     }
 
+    async fn resolve_static_address_call(
+        &self,
+        _connection: Option<&DynRpcConnection>,
+        _request: ResolveStaticAddressRequest,
+    ) -> RpcResult<ResolveStaticAddressResponse> {
+        Err(RpcError::NotImplemented)
+    }
+
     async fn get_sink_blue_score_call(
         &self,
         _connection: Option<&DynRpcConnection>,

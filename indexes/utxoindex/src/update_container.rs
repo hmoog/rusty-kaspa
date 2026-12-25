@@ -45,7 +45,7 @@ impl UtxoIndexChanges {
     }
 
     fn insert_added(&mut self, transaction_outpoint: TransactionOutpoint, utxo_entry: UtxoEntry, covenant_index: bool) {
-        let UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id } = utxo_entry;
+        let UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address } = utxo_entry;
         if covenant_index && let Some(covenant_id) = covenant_id {
             self.covenant_utxo_changes
                 .added
@@ -56,12 +56,12 @@ impl UtxoIndexChanges {
         self.utxo_changes.added.insert_into_nested(
             script_public_key,
             UtxoEntryKeySuffixRecord::new(block_daa_score, transaction_outpoint),
-            CompactUtxoEntry::new(amount, is_coinbase, covenant_id),
+            CompactUtxoEntry { amount, is_coinbase, covenant_id, is_static_address },
         );
     }
 
     fn insert_removed(&mut self, transaction_outpoint: TransactionOutpoint, utxo_entry: UtxoEntry, covenant_index: bool) {
-        let UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id } = utxo_entry;
+        let UtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address } = utxo_entry;
         if covenant_index && let Some(covenant_id) = covenant_id {
             self.covenant_utxo_changes
                 .removed
@@ -72,7 +72,7 @@ impl UtxoIndexChanges {
         self.utxo_changes.removed.insert_into_nested(
             script_public_key,
             UtxoEntryKeySuffixRecord::new(block_daa_score, transaction_outpoint),
-            CompactUtxoEntry::new(amount, is_coinbase, covenant_id),
+            CompactUtxoEntry { amount, is_coinbase, covenant_id, is_static_address },
         );
     }
 
@@ -128,5 +128,22 @@ mod tests {
         changes.update_utxo_diff(make_diff(id_a, id_b), false);
         assert!(changes.covenant_utxo_changes.added.is_empty());
         assert!(changes.covenant_utxo_changes.removed.is_empty());
+    }
+
+    #[test]
+    fn test_static_address_mark_built_from_diff() {
+        let address = Hash::from_slice(&[1u8; 32]);
+        let marked = |amount: u64, daa_score: u64| utxo_entry(amount, daa_score, Some(address)).with_static_address(true);
+        let diff = UtxoDiff::new(
+            UtxoCollection::from_iter([(TransactionOutpoint::new(Hash::from_u64_word(1), 0), marked(100, 2))]),
+            UtxoCollection::from_iter([(TransactionOutpoint::new(Hash::from_u64_word(2), 0), marked(200, 1))]),
+        );
+
+        let mut changes = UtxoIndexChanges::new();
+        changes.update_utxo_diff(diff, false);
+        for side in [&changes.utxo_changes.added, &changes.utxo_changes.removed] {
+            let marks = side[&ScriptPublicKey::from_vec(0, vec![0x01])].values().map(|entry| entry.is_static_address);
+            assert_eq!(marks.collect::<Vec<_>>(), [true]);
+        }
     }
 }

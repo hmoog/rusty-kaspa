@@ -1,6 +1,7 @@
 use crate::constants::MAX_SOMPI;
 use crate::subnets::SubnetworkId;
 use crate::tx::TransactionOutpoint;
+use kaspa_hashes::Hash;
 use kaspa_txscript_errors::{CovenantsError, TxScriptError};
 use thiserror::Error;
 
@@ -104,6 +105,9 @@ pub enum TxRuleError {
     #[error("transaction output #{0} has covenant field but transaction version is 0")]
     CovenantBindingInV0(usize),
 
+    #[error("transaction output #{0} has an address key in its covenant binding but transaction version is below 2")]
+    AddressKeyBelowV2(usize),
+
     #[error("transaction input #{0} has a sig op count field with value {1} in version 1 transaction")]
     SigopCountInV1(usize, u8),
 
@@ -112,6 +116,9 @@ pub enum TxRuleError {
 
     #[error("covenants error: {0}")]
     CovenantsError(#[from] CovenantsError),
+
+    #[error("an unspent output already carries the claimed static address {0}")]
+    StaticAddressAlreadyClaimed(Hash),
 }
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]

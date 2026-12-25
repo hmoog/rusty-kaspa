@@ -158,4 +158,14 @@ pub enum CovenantsError {
     InvalidCovOutIndex(Hash, usize),
     #[error("{0} is not a valid covenant output index for input {1} with {2} authorized outputs")]
     InvalidAuthCovOutIndex(usize, usize, usize),
+    #[error("{0} is not a valid claim index for input {1} with {2} authorized claims")]
+    InvalidAuthClaimIndex(usize, usize, usize),
+    #[error("output #{0} claims a static address but its authorizing input #{1} carries no covenant id")]
+    ClaimWithoutParentCovenant(usize, usize),
+    #[error("output #{0} claims the static address {1}, which its authorizing input does not grant under the address key")]
+    WrongStaticAddress(usize, Hash),
+    #[error("output #{0} claims the static address {1}, which an earlier output already claims")]
+    DuplicateStaticAddressClaim(usize, Hash),
+    #[error("{1} outputs continue the static address {0}, which at most one output may carry")]
+    MultipleStaticAddressSuccessors(Hash, usize),
 }

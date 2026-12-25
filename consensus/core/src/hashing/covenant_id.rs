@@ -28,3 +28,13 @@ pub fn covenant_id<'a>(
     }
     hasher.finalize()
 }
+
+/// Computes the static address a parent covenant grants under an address key.
+///
+/// The address depends on the parent and the key alone, so it is known before
+/// any transaction claims it.
+pub fn static_address(parent_covenant_id: Hash, address_key: Hash) -> Hash {
+    let mut hasher = kaspa_hashes::StaticAddress::new();
+    hasher.update(parent_covenant_id).update(address_key);
+    hasher.finalize()
+}

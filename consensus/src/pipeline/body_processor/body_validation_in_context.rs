@@ -24,7 +24,18 @@ impl BlockBodyProcessor {
     }
 
     pub fn validate_trusted_body_in_context(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
-        self.check_coinbase_blue_score_and_subsidy(block)
+        self.check_coinbase_blue_score_and_subsidy(block)?;
+        self.check_block_transaction_versions(block)
+    }
+
+    /// Checks the version of each transaction against the DAA score in the header of its block.
+    fn check_block_transaction_versions(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
+        for tx in block.transactions.iter() {
+            if let Err(e) = self.transaction_validator.check_transaction_version(tx, block.header.daa_score) {
+                return Err(RuleError::TxInContextFailed(tx.id(), e));
+            }
+        }
+        Ok(())
     }
 
     fn check_block_transactions_in_context(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
@@ -38,7 +49,7 @@ impl BlockBodyProcessor {
                 // We only evaluate the pmt calculation when actually needed
                 LockTimeType::Time => LockTimeArg::MedianTime((*lazy_pmt_res).clone()?),
             };
-            if let Err(e) = self.transaction_validator.validate_tx_in_header_context(tx, lock_time_arg) {
+            if let Err(e) = self.transaction_validator.validate_tx_in_header_context(tx, lock_time_arg, block.header.daa_score) {
                 return Err(RuleError::TxInContextFailed(tx.id(), e));
             };
         }

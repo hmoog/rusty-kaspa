@@ -22,6 +22,7 @@ impl BlockBodyProcessor {
         let mass = self.check_block_mass(block)?;
         self.check_duplicate_transactions(block)?;
         self.check_block_double_spends(block)?;
+        self.check_block_double_claims(block)?;
         self.check_no_chained_transactions(block)?;
         Ok(mass)
     }
@@ -128,6 +129,16 @@ impl BlockBodyProcessor {
         for input in block.transactions.iter().flat_map(|tx| &tx.inputs) {
             if !existing.insert(input.previous_outpoint) {
                 return Err(RuleError::DoubleSpendInSameBlock(input.previous_outpoint));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_block_double_claims(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
+        let mut existing = HashSet::new();
+        for static_address in block.transactions.iter().flat_map(|tx| tx.claimed_static_addresses()) {
+            if !existing.insert(static_address) {
+                return Err(RuleError::DoubleClaimInSameBlock(static_address));
             }
         }
         Ok(())

@@ -3,6 +3,7 @@ use kaspa_consensus_core::{
     mass::MassCofactors,
     tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint},
 };
+use kaspa_hashes::Hash;
 use kaspa_mining_errors::mempool::RuleError;
 use std::{
     fmt::{Display, Formatter},
@@ -41,26 +42,39 @@ impl RbfPolicy {
     }
 }
 
+/// What two conflicting transactions compete for: an outpoint both spend, or a static address both claim
+pub(crate) enum Contested {
+    Outpoint(TransactionOutpoint),
+    StaticAddress(Hash),
+}
+
 pub(crate) struct DoubleSpend {
-    pub outpoint: TransactionOutpoint,
+    pub contested: Contested,
     pub owner_id: TransactionId,
 }
 
 impl DoubleSpend {
     pub fn new(outpoint: TransactionOutpoint, owner_id: TransactionId) -> Self {
-        Self { outpoint, owner_id }
+        Self { contested: Contested::Outpoint(outpoint), owner_id }
+    }
+
+    pub fn claim(static_address: Hash, owner_id: TransactionId) -> Self {
+        Self { contested: Contested::StaticAddress(static_address), owner_id }
     }
 }
 
 impl From<DoubleSpend> for RuleError {
     fn from(value: DoubleSpend) -> Self {
-        RuleError::RejectDoubleSpendInMempool(value.outpoint, value.owner_id)
+        (&value).into()
     }
 }
 
 impl From<&DoubleSpend> for RuleError {
     fn from(value: &DoubleSpend) -> Self {
-        RuleError::RejectDoubleSpendInMempool(value.outpoint, value.owner_id)
+        match value.contested {
+            Contested::Outpoint(outpoint) => RuleError::RejectDoubleSpendInMempool(outpoint, value.owner_id),
+            Contested::StaticAddress(static_address) => RuleError::RejectDoubleClaimInMempool(static_address, value.owner_id),
+        }
     }
 }
 

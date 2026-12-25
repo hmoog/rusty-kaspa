@@ -37,6 +37,8 @@ export interface IUtxoEntry {
     isCoinbase: boolean;
     /** @readonly */
     covenantId?: HexString;
+    /** @readonly */
+    isStaticAddress?: boolean;
 }
 
 "#;
@@ -77,6 +79,9 @@ pub struct UtxoEntry {
     pub is_coinbase: bool,
     #[wasm_bindgen(js_name = covenantId)]
     pub covenant_id: Option<Hash>,
+    #[wasm_bindgen(js_name = isStaticAddress)]
+    #[serde(default)]
+    pub is_static_address: bool,
 }
 
 #[wasm_bindgen]
@@ -121,6 +126,7 @@ impl UtxoEntry {
         if let Some(covenant_id) = self.covenant_id {
             obj.set("covenantId", &covenant_id.to_string().into())?;
         }
+        obj.set("isStaticAddress", &self.is_static_address.into())?;
 
         Ok(obj)
     }
@@ -140,6 +146,7 @@ impl From<&UtxoEntry> for cctx::UtxoEntry {
             block_daa_score: utxo.block_daa_score,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
+            is_static_address: utxo.is_static_address,
         }
         // value.entry.clone()
     }
@@ -447,7 +454,17 @@ impl TryCastFromJs for UtxoEntryReference {
                     })?;
                     let is_coinbase = utxo_entry.get_bool("isCoinbase")?;
                     let covenant_id = utxo_entry.try_get_value("covenantId")?.map(|v| v.try_into_owned()).transpose()?;
-                    UtxoEntry { address, outpoint, amount, script_public_key, block_daa_score, is_coinbase, covenant_id }
+                    let is_static_address = utxo_entry.try_get_bool("isStaticAddress")?.unwrap_or(false);
+                    UtxoEntry {
+                        address,
+                        outpoint,
+                        amount,
+                        script_public_key,
+                        block_daa_score,
+                        is_coinbase,
+                        covenant_id,
+                        is_static_address,
+                    }
                 } else {
                     let amount = object.get_u64("amount").map_err(|_| {
                         Error::custom("Supplied object does not contain `amount` property (or it is not a numerical value)")
@@ -459,8 +476,18 @@ impl TryCastFromJs for UtxoEntryReference {
                     })?;
                     let is_coinbase = object.try_get_bool("isCoinbase")?.unwrap_or(false);
                     let covenant_id = object.try_get_value("covenantId")?.map(|v| v.try_into_owned()).transpose()?;
+                    let is_static_address = object.try_get_bool("isStaticAddress")?.unwrap_or(false);
 
-                    UtxoEntry { address, outpoint, amount, script_public_key, block_daa_score, is_coinbase, covenant_id }
+                    UtxoEntry {
+                        address,
+                        outpoint,
+                        amount,
+                        script_public_key,
+                        block_daa_score,
+                        is_coinbase,
+                        covenant_id,
+                        is_static_address,
+                    }
                 };
 
                 Ok(UtxoEntryReference::from(utxo_entry))
@@ -492,6 +519,7 @@ impl UtxoEntryReference {
             block_daa_score,
             is_coinbase,
             covenant_id: None,
+            is_static_address: false,
         };
 
         UtxoEntryReference::from(utxo_entry)
@@ -529,6 +557,39 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn test_utxo_entry_reference_roundtrips_static_address_js_field() {
+        let covenant_id = Hash::from_bytes([0x5a; 32]);
+        let mut utxo = UtxoEntryReference::simulated(1_000).as_ref().clone();
+        utxo.covenant_id = Some(covenant_id);
+        utxo.is_static_address = true;
+
+        let exported = utxo.to_js_object().expect("to_js_object should succeed");
+        assert!(exported.get_bool("isStaticAddress").expect("isStaticAddress should be present"));
+
+        // The entry is read from the fields of the object or from those of its `utxoEntry`
+        for nested in [false, true] {
+            let object = Object::new();
+            let outpoint = Object::new();
+            outpoint.set("transactionId", &utxo.outpoint.transaction_id().to_string().into()).unwrap();
+            outpoint.set("index", &utxo.outpoint.index().into()).unwrap();
+            object.set("outpoint", &outpoint.into()).unwrap();
+            let entry = if nested { Object::new() } else { object.clone() };
+            entry.set("amount", &JsValue::from(utxo.amount)).unwrap();
+            entry.set("scriptPublicKey", &workflow_wasm::serde::to_value(&utxo.script_public_key).unwrap()).unwrap();
+            entry.set("blockDaaScore", &JsValue::from(utxo.block_daa_score)).unwrap();
+            entry.set("isCoinbase", &utxo.is_coinbase.into()).unwrap();
+            entry.set("covenantId", &covenant_id.to_string().into()).unwrap();
+            entry.set("isStaticAddress", &utxo.is_static_address.into()).unwrap();
+            if nested {
+                object.set("utxoEntry", &entry.into()).unwrap();
+            }
+
+            let reference = UtxoEntryReference::try_owned_from(object).expect("try_cast_from should accept isStaticAddress");
+            assert!(reference.as_ref().is_static_address);
+        }
+    }
+
+    #[wasm_bindgen_test]
     fn test_utxo_entry_reference_without_covenant_js() {
         let utxo = UtxoEntryReference::simulated(1_000).as_ref().clone();
 
@@ -544,5 +605,6 @@ mod tests {
 
         let reference = UtxoEntryReference::try_owned_from(object).expect("try_cast_from should accept without covenantId");
         assert_eq!(reference.as_ref().covenant_id, None);
+        assert!(!reference.as_ref().is_static_address);
     }
 }

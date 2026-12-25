@@ -70,6 +70,7 @@ from!(item: &kaspa_rpc_core::RpcCovenantBinding, protowire::RpcCovenantBinding, 
    Self{
         authorizing_input: item.0.authorizing_input as u32,
         covenant_id: item.0.covenant_id.to_string(),
+        address_key: item.0.address_key.map(|address_key| address_key.to_string()),
     }
 });
 
@@ -86,6 +87,7 @@ from!(item: &kaspa_rpc_core::RpcNullableCovenantBinding, protowire::RpcCovenantB
    Self {
         authorizing_input: item.0.map(|i| i.0.authorizing_input as u32).unwrap_or_default(),
         covenant_id: item.0.map(|i| i.0.covenant_id.to_string()).unwrap_or_default(),
+        address_key: item.0.and_then(|i| i.0.address_key).map(|address_key| address_key.to_string()),
    }
 });
 
@@ -105,6 +107,7 @@ from!(item: &kaspa_rpc_core::RpcUtxoEntry, protowire::RpcUtxoEntry, {
         is_coinbase: item.is_coinbase,
         verbose_data: None,
         covenant_id: item.covenant_id.map(|x| x.to_string()).unwrap_or_default(),
+        is_static_address: item.is_static_address,
 
     }
 });
@@ -117,6 +120,7 @@ from!(item: &kaspa_rpc_core::RpcOptionalUtxoEntry, protowire::RpcUtxoEntry, {
         is_coinbase: item.is_coinbase.unwrap_or_default(),
         verbose_data: item.verbose_data.as_ref().map(|x| x.into()),
         covenant_id: item.covenant_id.map(|x| x.to_string()).unwrap_or_default(),
+        is_static_address: item.is_static_address,
     }
 });
 
@@ -338,7 +342,8 @@ try_from!(item: &protowire::RpcUtxoEntry, kaspa_rpc_core::RpcUtxoEntry, {
             None
         } else {
             Some(RpcHash::from_str(&item.covenant_id)?)
-        }
+        },
+        is_static_address: item.is_static_address,
     }
 });
 
@@ -357,7 +362,8 @@ try_from!(item: &protowire::RpcUtxoEntry, kaspa_rpc_core::RpcOptionalUtxoEntry, 
             None
         } else {
             Some(RpcHash::from_str(&item.covenant_id)?)
-        }
+        },
+        is_static_address: item.is_static_address,
     }
 });
 
@@ -514,6 +520,23 @@ mod tests {
     }
 
     #[test]
+    fn test_rpc_covenant_binding_address_key_roundtrip() {
+        let [parent_covenant_id, address_key] = [2, 3].map(|byte| kaspa_consensus_core::Hash::from_bytes([byte; 32]));
+        let binding = kaspa_consensus_core::tx::CovenantBinding::claim(1, parent_covenant_id, address_key);
+
+        let wire: protowire::RpcCovenantBinding = (&kaspa_rpc_core::RpcCovenantBinding(binding)).into();
+        assert_eq!(wire.address_key, Some(address_key.to_string()));
+
+        let decoded = kaspa_rpc_core::RpcCovenantBinding::try_from(&wire).unwrap();
+        assert_eq!(decoded.0, binding);
+
+        let nullable = kaspa_rpc_core::RpcNullableCovenantBinding(Some(kaspa_rpc_core::RpcCovenantBinding(binding)));
+        let wire: protowire::RpcCovenantBinding = (&nullable).into();
+        let decoded = kaspa_rpc_core::RpcNullableCovenantBinding::try_from(&wire).unwrap();
+        assert_eq!(decoded.0.unwrap().0, binding);
+    }
+
+    #[test]
     fn test_rpc_utxos_by_covenant_ids_entry_roundtrip() {
         let entry = kaspa_rpc_core::RpcUtxosByCovenantIdsEntry {
             address: None,
@@ -527,6 +550,7 @@ mod tests {
                 block_daa_score: 7,
                 is_coinbase: false,
                 covenant_id: Some(kaspa_consensus_core::Hash::from_bytes([2; 32])),
+                is_static_address: true,
             },
         };
         let protowire: protowire::RpcUtxosByCovenantIdsEntry = (&entry).into();
@@ -534,5 +558,12 @@ mod tests {
         assert_eq!(decoded.address, None);
         assert_eq!(decoded.outpoint, entry.outpoint);
         assert_eq!(decoded.utxo_entry, entry.utxo_entry);
+
+        // The entry of a transaction query keeps the mark in both of its wire forms
+        let optional = kaspa_rpc_core::RpcOptionalUtxoEntry::from(kaspa_consensus_core::tx::UtxoEntry::from(entry.utxo_entry));
+        let wire: protowire::RpcOptionalUtxoEntry = (&optional).into();
+        assert_eq!(kaspa_rpc_core::RpcOptionalUtxoEntry::try_from(&wire).unwrap(), optional);
+        let wire: protowire::RpcUtxoEntry = (&optional).into();
+        assert!(kaspa_rpc_core::RpcOptionalUtxoEntry::try_from(&wire).unwrap().is_static_address);
     }
 }

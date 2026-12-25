@@ -238,6 +238,12 @@ pub fn hash_output(hasher: &mut impl Hasher, output: &TransactionOutput, version
         hasher.write_bool(output.covenant.is_some());
         if let Some(covenant) = &output.covenant {
             hasher.write_u16(covenant.authorizing_input).update(covenant.covenant_id);
+            if version >= 2 {
+                hasher.write_bool(covenant.address_key.is_some());
+                if let Some(address_key) = covenant.address_key {
+                    hasher.update(address_key);
+                }
+            }
         }
     }
 }
@@ -302,6 +308,7 @@ mod tests {
 
     use smallvec::SmallVec;
 
+    use crate::tx::CovenantBinding;
     use crate::{
         hashing::sighash_type::{SIG_HASH_ALL, SIG_HASH_ANY_ONE_CAN_PAY, SIG_HASH_NONE, SIG_HASH_SINGLE},
         subnets::{SUBNETWORK_ID_NATIVE, SubnetworkId},
@@ -363,6 +370,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 200,
@@ -370,6 +378,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 300,
@@ -377,6 +386,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
             ],
         );
@@ -422,6 +432,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 200,
@@ -429,6 +440,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 300,
@@ -436,6 +448,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
             ],
         );
@@ -453,6 +466,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 200,
@@ -460,6 +474,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
                 UtxoEntry {
                     amount: 300,
@@ -467,6 +482,7 @@ mod tests {
                     block_daa_score: 0,
                     is_coinbase: false,
                     covenant_id: None,
+                    is_static_address: false,
                 },
             ],
         );
@@ -820,5 +836,33 @@ mod tests {
                 test.name
             );
         }
+    }
+
+    #[test]
+    fn test_address_key_is_signed() {
+        let binding = CovenantBinding::new(0, Hash::from_u64_word(1));
+        let claim = CovenantBinding { address_key: Some(Hash::from_u64_word(2)), ..binding };
+        let other_claim = CovenantBinding { address_key: Some(Hash::from_u64_word(3)), ..binding };
+        let script_public_key = ScriptPublicKey::new(0, SmallVec::from_vec(vec![1, 2, 3]));
+        let output = |covenant: CovenantBinding| TransactionOutput::with_covenant(1564, script_public_key.clone(), Some(covenant));
+        let signature_hash = |covenant: CovenantBinding| {
+            let input = TransactionInput::new_with_compute_budget(TransactionOutpoint::new(Hash::from_u64_word(3), 0), vec![], 0, 0);
+            let tx = Transaction::new(2, vec![input], vec![output(covenant)], 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+            let entries = vec![UtxoEntry::new(2000, script_public_key.clone(), 0, false, Some(binding.covenant_id))];
+            calc_schnorr_signature_hash(&PopulatedTransaction::new(&tx, entries), 0, SIG_HASH_ALL, &SigHashReusedValuesUnsync::new())
+        };
+
+        assert_ne!(signature_hash(binding), signature_hash(claim));
+        assert_ne!(signature_hash(claim), signature_hash(other_claim));
+
+        // Version 1 ends an output with the covenant id. Version 2 adds a byte that tells whether a key follows, and the key
+        let hashed = |version: u16, covenant: CovenantBinding, tail: &[u8]| {
+            let mut hasher = TransactionSigningHash::new();
+            hash_output(&mut hasher, &output(covenant), version);
+            hasher.update(tail);
+            hasher.finalize()
+        };
+        assert_eq!(hashed(2, binding, &[]), hashed(1, binding, &[0]));
+        assert_eq!(hashed(2, claim, &[]), hashed(1, binding, &[&[1u8][..], &Hash::from_u64_word(2).as_bytes()[..]].concat()));
     }
 }

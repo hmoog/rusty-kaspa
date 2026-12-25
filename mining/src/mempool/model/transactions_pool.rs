@@ -19,6 +19,7 @@ use kaspa_consensus_core::{
     tx::{MutableTransaction, TransactionId, TransactionOutpoint},
 };
 use kaspa_core::{debug, time::unix_now, trace};
+use kaspa_hashes::Hash;
 use std::{collections::hash_map::Keys, iter::once, sync::Arc};
 
 use super::frontier::Frontier;
@@ -306,7 +307,12 @@ impl TransactionsPool {
         self.spenders.get_outpoint_owner_id(outpoint)
     }
 
-    /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends
+    pub(crate) fn get_claim_owner_id(&self, static_address: &Hash) -> Option<&TransactionId> {
+        self.spenders.get_claim_owner_id(static_address)
+    }
+
+    /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends,
+    /// or claiming a static address this transaction claims
     pub(crate) fn check_double_spends(&self, transaction: &MutableTransaction) -> RuleResult<()> {
         self.spenders.check_double_spends(transaction)
     }

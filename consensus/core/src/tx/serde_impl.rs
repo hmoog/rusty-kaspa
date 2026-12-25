@@ -9,6 +9,8 @@
 //!   field at all.
 //! - v1+ inputs carry a flat `computeBudget: u16`; v1+ outputs carry a
 //!   trailing `covenant: Option<CovenantBinding>`.
+//! - A v1 covenant binding has no `addressKey`; a v2+ binding carries a
+//!   trailing `addressKey: Option<Hash>`.
 //!
 //! Both JSON and bincode go through this single implementation. JSON uses the
 //! camelCase field names produced by the helper structs below; bincode uses
@@ -21,14 +23,16 @@
 //!
 //! Map formats do not guarantee field order, so `inputs`/`outputs` may arrive
 //! before `version`; they decode through version-agnostic shapes
-//! (`TxInputUnionOwned`, and `TxOutputV1Owned`, whose optional `covenant`
-//! covers both output versions) and are narrowed once `version` is known.
+//! (`TxInputUnionOwned`, and `TxOutputV2Owned`, whose optional `covenant`
+//! and `addressKey` cover all output versions) and are narrowed once
+//! `version` is known.
 //! `TxInputUnionOwned` is map-only: its extra `Option` fields would change the
 //! positional layout `visit_seq` derives from the version-specific structs.
 
 use super::{ComputeCommit, CovenantBinding, ScriptPublicKey, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput};
 use crate::mass::{ComputeBudget, SigopCount};
 use alloc::vec::Vec;
+use kaspa_hashes::Hash;
 use kaspa_utils::serde_bytes::{self, ByteBuf, Bytes};
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -63,9 +67,25 @@ struct TxOutputV0Ref<'a> {
     script_public_key: &'a ScriptPublicKey,
 }
 
+/// The covenant binding of a v1 output, which has no address key.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CovenantBindingV1 {
+    authorizing_input: u16,
+    covenant_id: Hash,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TxOutputV1Ref<'a> {
+    value: u64,
+    script_public_key: &'a ScriptPublicKey,
+    covenant: Option<CovenantBindingV1>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TxOutputV2Ref<'a> {
     value: u64,
     script_public_key: &'a ScriptPublicKey,
     covenant: &'a Option<CovenantBinding>,
@@ -103,6 +123,21 @@ struct TxOutputV0Owned {
 struct TxOutputV1Owned {
     value: u64,
     script_public_key: ScriptPublicKey,
+    #[serde(default, deserialize_with = "deserialize_covenant_v1")]
+    covenant: Option<CovenantBinding>,
+}
+
+/// Decodes the covenant binding of a v1 output into the type of an output, so that the outputs of a transaction
+/// are converted in the allocation they were decoded into.
+fn deserialize_covenant_v1<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<CovenantBinding>, D::Error> {
+    Ok(Option::<CovenantBindingV1>::deserialize(deserializer)?.map(Into::into))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TxOutputV2Owned {
+    value: u64,
+    script_public_key: ScriptPublicKey,
     #[serde(default)]
     covenant: Option<CovenantBinding>,
 }
@@ -135,8 +170,26 @@ impl From<TxOutputV0Owned> for TransactionOutput {
     }
 }
 
+impl From<&CovenantBinding> for CovenantBindingV1 {
+    fn from(value: &CovenantBinding) -> Self {
+        Self { authorizing_input: value.authorizing_input, covenant_id: value.covenant_id }
+    }
+}
+
+impl From<CovenantBindingV1> for CovenantBinding {
+    fn from(value: CovenantBindingV1) -> Self {
+        Self::new(value.authorizing_input, value.covenant_id)
+    }
+}
+
 impl From<TxOutputV1Owned> for TransactionOutput {
     fn from(value: TxOutputV1Owned) -> Self {
+        Self { value: value.value, script_public_key: value.script_public_key, covenant: value.covenant }
+    }
+}
+
+impl From<TxOutputV2Owned> for TransactionOutput {
+    fn from(value: TxOutputV2Owned) -> Self {
         Self { value: value.value, script_public_key: value.script_public_key, covenant: value.covenant }
     }
 }
@@ -229,9 +282,18 @@ impl Serialize for OutputsRef<'_> {
                     seq.serialize_element(&TxOutputV0Ref { value: output.value, script_public_key: &output.script_public_key })?;
                 }
             }
-            _ => {
+            1 => {
                 for output in self.outputs {
                     seq.serialize_element(&TxOutputV1Ref {
+                        value: output.value,
+                        script_public_key: &output.script_public_key,
+                        covenant: output.covenant.as_ref().map(Into::into),
+                    })?;
+                }
+            }
+            _ => {
+                for output in self.outputs {
+                    seq.serialize_element(&TxOutputV2Ref {
                         value: output.value,
                         script_public_key: &output.script_public_key,
                         covenant: &output.covenant,
@@ -300,7 +362,8 @@ impl<'de> DeserializeSeed<'de> for OutputsSeed {
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
         match self.0 {
             0 => Vec::<TxOutputV0Owned>::deserialize(deserializer).map(|outputs| outputs.into_iter().map(Into::into).collect()),
-            _ => Vec::<TxOutputV1Owned>::deserialize(deserializer).map(|outputs| outputs.into_iter().map(Into::into).collect()),
+            1 => Vec::<TxOutputV1Owned>::deserialize(deserializer).map(|outputs| outputs.into_iter().map(Into::into).collect()),
+            _ => Vec::<TxOutputV2Owned>::deserialize(deserializer).map(|outputs| outputs.into_iter().map(Into::into).collect()),
         }
     }
 }
@@ -331,13 +394,13 @@ impl<'de> Visitor<'de> for TransactionVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        // `inputs` / `outputs` depend on `version` to pick the right V0/V1 shape, but
+        // `inputs` / `outputs` depend on `version` to pick the right shape, but
         // human-readable formats do not promise field order. Both are therefore decoded
         // through version-agnostic shapes and narrowed after the loop once the version
         // is known, so acceptance is identical whichever order the fields arrive in.
         let mut version = None;
         let mut inputs: Option<Vec<TxInputUnionOwned>> = None;
-        let mut outputs: Option<Vec<TxOutputV1Owned>> = None;
+        let mut outputs: Option<Vec<TxOutputV2Owned>> = None;
         let mut lock_time = None;
         let mut subnetwork_id = None;
         let mut gas = None;
@@ -418,6 +481,12 @@ impl<'de> Visitor<'de> for TransactionVisitor {
                 if version == 0 {
                     // v0 outputs carry no covenant
                     output.covenant = None;
+                }
+                if version == 1
+                    && let Some(covenant) = output.covenant.as_mut()
+                {
+                    // v1 covenant bindings carry no address key
+                    covenant.address_key = None;
                 }
                 output
             })

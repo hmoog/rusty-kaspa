@@ -31,6 +31,7 @@ mod tests {
             UtxoEntry, scriptvec,
         },
     };
+    use kaspa_consensus_core::{constants::TX_VERSION_STATIC_ADDRESSES, tx::CovenantBinding};
     use kaspa_hashes::Hash;
     use kaspa_mining_errors::mempool::RuleResult;
     use kaspa_txscript::{
@@ -352,6 +353,310 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// test_double_claim_in_mempool verifies that two transactions claiming the same static address exclude each other
+    /// like a double spend, though they spend different outputs: in the mempool, where one that pays a higher feerate
+    /// replaces the other as the policy allows, and when a block brings one of them.
+    #[test]
+    fn test_double_claim_in_mempool() {
+        for (priority, orphan, rbf_policy) in all_priority_orphan_rbf_policy_combinations() {
+            let consensus = Arc::new(ConsensusMock::new());
+            let mining_manager = default_mining_manager();
+
+            let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
+            let [transaction, double_claiming_transaction, higher_fee_transaction] =
+                [(500, 1), (600, 1), (700, 10)].map(|(funds, fee)| {
+                    let parent_tx = create_transaction_without_input(vec![funds * SOMPI_PER_KASPA]);
+                    let mut child_tx = create_transaction(&parent_tx, fee * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+                    child_tx.version = TX_VERSION_STATIC_ADDRESSES;
+                    child_tx.outputs[0].covenant = Some(claim);
+                    child_tx.finalize();
+                    consensus.add_transaction(parent_tx, 1);
+                    child_tx
+                });
+
+            let result = mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                transaction.clone(),
+                priority,
+                orphan,
+                RbfPolicy::Forbidden,
+            );
+            assert!(
+                result.is_ok(),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the first claim of the address"
+            );
+
+            // Both transactions pay the same feerate, so no policy lets the second replace the first
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                double_claiming_transaction.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            assert_eq!(
+                result,
+                Err(RuleError::RejectDoubleClaimInMempool(claim.covenant_id, transaction.id())),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the address"
+            );
+
+            // A claim that pays a higher feerate replaces the first where the policy lets a transaction replace another
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                higher_fee_transaction.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            let claimer = match rbf_policy {
+                RbfPolicy::Forbidden => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectDoubleClaimInMempool(claim.covenant_id, transaction.id())),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second claim of the address"
+                    );
+                    &transaction
+                }
+                RbfPolicy::Allowed | RbfPolicy::Mandatory => {
+                    assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the claim should be replaced: {result:?}");
+                    assert!(
+                        mining_manager.get_transaction(&transaction.id(), TransactionQuery::All).is_none(),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the replaced claim shouldn't be in the mempool"
+                    );
+                    &higher_fee_transaction
+                }
+            };
+            // A fee bump of the claim spends the same output and claims the same address, which is one conflict with
+            // one transaction
+            let mut fee_bump_transaction = claimer.clone();
+            fee_bump_transaction.outputs[0].value -= 100 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
+            fee_bump_transaction.finalize();
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                fee_bump_transaction.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            let claimer = match rbf_policy {
+                RbfPolicy::Forbidden => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectDoubleSpendInMempool(claimer.inputs[0].previous_outpoint, claimer.id())),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second spend of the output"
+                    );
+                    claimer
+                }
+                RbfPolicy::Allowed | RbfPolicy::Mandatory => {
+                    assert!(
+                        result.is_ok(),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the fee bump should replace the claim: {result:?}"
+                    );
+                    &fee_bump_transaction
+                }
+            };
+            assert!(
+                mining_manager.get_transaction(&claimer.id(), TransactionQuery::All).is_some(),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should hold one claim of the address"
+            );
+
+            let block_transactions = build_block_transactions(once(&double_claiming_transaction));
+            let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+            assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should handle the block");
+            assert!(
+                mining_manager.get_transaction(&claimer.id(), TransactionQuery::All).is_none(),
+                "({priority:?}, {orphan:?}, {rbf_policy:?}) the transaction {} shouldn't be in the mempool since a block claimed its address",
+                claimer.id()
+            );
+        }
+    }
+
+    /// test_replacement_of_a_spend_and_a_claim verifies that a transaction which spends the output one mempool
+    /// transaction spends and claims the address another one claims conflicts with both: it replaces both where the
+    /// policy lets a transaction replace several, and is refused where the policy forbids a replacement or asks for
+    /// exactly one.
+    #[test]
+    fn test_replacement_of_a_spend_and_a_claim() {
+        for (priority, orphan, rbf_policy) in all_priority_orphan_rbf_policy_combinations() {
+            let consensus = Arc::new(ConsensusMock::new());
+            let mining_manager = default_mining_manager();
+
+            let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
+            let [spender, mut claimer] = [500, 600].map(|funds| {
+                let parent_tx = create_transaction_without_input(vec![funds * SOMPI_PER_KASPA]);
+                let child_tx = create_transaction(&parent_tx, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+                consensus.add_transaction(parent_tx, 1);
+                child_tx
+            });
+            claimer.version = TX_VERSION_STATIC_ADDRESSES;
+            claimer.outputs[0].covenant = Some(claim);
+            claimer.finalize();
+
+            // The replacement spends the output the first spends and claims the address the second claims, at ten times
+            // the fee
+            let mut replacement = spender.clone();
+            replacement.version = TX_VERSION_STATIC_ADDRESSES;
+            replacement.outputs[0].value -= 9 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
+            replacement.outputs[0].covenant = Some(claim);
+            replacement.finalize();
+
+            for transaction in [&spender, &claimer] {
+                let result = mining_manager.validate_and_insert_transaction(
+                    consensus.as_ref(),
+                    transaction.clone(),
+                    priority,
+                    orphan,
+                    RbfPolicy::Forbidden,
+                );
+                assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the transaction");
+            }
+
+            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                replacement.clone(),
+                priority,
+                orphan,
+                rbf_policy,
+            ));
+            let is_replaced = match rbf_policy {
+                RbfPolicy::Forbidden => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectDoubleSpendInMempool(spender.inputs[0].previous_outpoint, spender.id())),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should refuse a second spend of the output"
+                    );
+                    false
+                }
+                RbfPolicy::Allowed => {
+                    assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) both should be replaced: {result:?}");
+                    true
+                }
+                RbfPolicy::Mandatory => {
+                    assert_eq!(
+                        result,
+                        Err(RuleError::RejectRbfTooManyDoubleSpendingTransactions),
+                        "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should count the spend and the claim as two conflicts"
+                    );
+                    false
+                }
+            };
+            for (transaction, is_expected) in [(&spender, !is_replaced), (&claimer, !is_replaced), (&replacement, is_replaced)] {
+                assert_eq!(
+                    mining_manager.get_transaction(&transaction.id(), TransactionQuery::All).is_some(),
+                    is_expected,
+                    "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should hold both transactions or their replacement"
+                );
+            }
+        }
+    }
+
+    /// test_spend_of_static_address_from_new_parent verifies that a transaction spends an entry marked as carrying a
+    /// static address when the output of its parent continues or claims one, and an entry that is not marked when the
+    /// output continues an ordinary covenant id: for a parent that arrives after it, in a block or in the mempool, for
+    /// a parent in a block that arrives while the transaction still waits for another parent, and for a parent that
+    /// is in the mempool before it.
+    #[test]
+    fn test_spend_of_static_address_from_new_parent() {
+        #[derive(Debug, Clone, Copy)]
+        enum ParentArrival {
+            LaterInBlock,
+            LaterInBlockBeforeOtherParent,
+            LaterInMempool,
+            AlreadyInMempool,
+        }
+
+        let claim = CovenantBinding::claim(0, Hash::from_u64_word(1), Hash::from_u64_word(2));
+        let successor = CovenantBinding::new(0, claim.covenant_id);
+        let claim_under_it = CovenantBinding::claim(0, claim.covenant_id, Hash::from_u64_word(3));
+        // The binding of the output the consensus knows, the one of the output a parent spends it into, and whether
+        // the output of the parent carries a static address
+        let bindings = [(claim, successor, true), (successor, successor, false), (successor, claim_under_it, true)];
+        let arrivals = [
+            ParentArrival::LaterInBlock,
+            ParentArrival::LaterInBlockBeforeOtherParent,
+            ParentArrival::LaterInMempool,
+            ParentArrival::AlreadyInMempool,
+        ];
+        for ((binding, parent_binding, is_static_address), parent_arrival) in bindings.into_iter().cartesian_product(arrivals) {
+            let consensus = Arc::new(ConsensusMock::new());
+            let mining_manager = default_mining_manager();
+
+            // The consensus knows an output that carries the covenant id: as a static address it claims, or as an
+            // ordinary covenant id
+            let mut first_tx = create_transaction_without_input(vec![500 * SOMPI_PER_KASPA]);
+            first_tx.version = TX_VERSION_STATIC_ADDRESSES;
+            first_tx.outputs[0].covenant = Some(binding);
+            first_tx.finalize();
+            consensus.add_transaction(first_tx.clone(), 1);
+
+            // A parent spends that output into one with its binding, whose covenant id a child passes on
+            let spend_into = |parent: &Transaction, binding: CovenantBinding| {
+                let mut tx = create_transaction(parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+                tx.version = TX_VERSION_STATIC_ADDRESSES;
+                tx.outputs[0].covenant = Some(binding);
+                tx.finalize();
+                tx
+            };
+            let parent = spend_into(&first_tx, parent_binding);
+            let mut child = spend_into(&parent, CovenantBinding::new(0, parent_binding.covenant_id));
+
+            // A parent without a covenant id, which one of the children spends as its second input
+            let funding_tx = create_transaction_without_input(vec![600 * SOMPI_PER_KASPA]);
+            consensus.add_transaction(funding_tx.clone(), 1);
+            let other_parent = create_transaction(&funding_tx, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE);
+            if matches!(parent_arrival, ParentArrival::LaterInBlockBeforeOtherParent) {
+                child.inputs.push(create_transaction(&other_parent, DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE).inputs.remove(0));
+                child.finalize();
+            }
+            let insert = |transaction: &Transaction| {
+                let result = mining_manager.validate_and_insert_transaction(
+                    consensus.as_ref(),
+                    transaction.clone(),
+                    Priority::Low,
+                    Orphan::Allowed,
+                    RbfPolicy::Forbidden,
+                );
+                assert!(result.is_ok(), "({parent_arrival:?}) the mempool should keep the transaction");
+            };
+            match parent_arrival {
+                ParentArrival::LaterInBlock => {
+                    insert(&child);
+                    // A block brings the parent, whose output the consensus now knows as one that carries the covenant id
+                    consensus.add_transaction(parent.clone(), 1);
+                    let block_transactions = build_block_transactions(once(&parent));
+                    let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+                    assert!(result.is_ok(), "the mempool should handle the block");
+                }
+                ParentArrival::LaterInBlockBeforeOtherParent => {
+                    insert(&child);
+                    // A block brings the parent with the bound output, and the child waits for its other parent
+                    consensus.add_transaction(parent.clone(), 1);
+                    let block_transactions = build_block_transactions(once(&parent));
+                    let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+                    assert!(result.is_ok(), "the mempool should handle the block");
+                    insert(&other_parent);
+                }
+                ParentArrival::LaterInMempool => {
+                    insert(&child);
+                    insert(&parent);
+                }
+                ParentArrival::AlreadyInMempool => {
+                    insert(&parent);
+                    insert(&child);
+                }
+            }
+
+            let child = mining_manager
+                .get_transaction(&child.id(), TransactionQuery::TransactionsOnly)
+                .expect("the child should be in the mempool once its parent arrived");
+            assert_eq!(
+                child.entries[0].as_ref().expect("the entry of the parent output").is_static_address,
+                is_static_address,
+                "({parent_arrival:?}) the entry of an output should be marked if and only if it carries a static address"
+            );
         }
     }
 

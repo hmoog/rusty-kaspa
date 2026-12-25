@@ -69,9 +69,12 @@ pub fn transaction_output_estimated_serialized_size(output: &TransactionOutput) 
     size += 8; // length of script public key (u64)
     size += output.script_public_key.script().len() as u64;
 
-    if output.covenant.is_some() {
+    if let Some(covenant) = &output.covenant {
         size += 2; // authorizing_input (u16)
         size += HASH_SIZE as u64; // covenant_id
+        if covenant.is_claim() {
+            size += HASH_SIZE as u64; // address_key
+        }
     }
 
     size
@@ -80,7 +83,9 @@ pub fn transaction_output_estimated_serialized_size(output: &TransactionOutput) 
 /// Returns the UTXO storage "plurality" for this script public key.
 /// i.e., how many 100-byte "storage units" it occupies.
 /// The choice of 100 bytes per unit ensures that all standard SPKs have a plurality of 1.
-pub fn utxo_plurality(spk: &ScriptPublicKey, has_covenant_id: bool) -> u64 {
+///
+/// A UTXO that carries a static address also occupies the row that indexes the address.
+pub fn utxo_plurality(spk: &ScriptPublicKey, has_covenant_id: bool, is_static_address: bool) -> u64 {
     /// A constant representing the number of bytes used by the fixed parts of a UTXO.
     const UTXO_CONST_STORAGE: usize =
         32  // outpoint::tx_id
@@ -92,11 +97,22 @@ pub fn utxo_plurality(spk: &ScriptPublicKey, has_covenant_id: bool) -> u64 {
         + 8 // entry spk len
     ;
 
+    /// A constant representing the number of bytes used by the row that indexes a static address.
+    const UTXO_STATIC_ADDRESS_STORAGE: usize =
+        HASH_SIZE // static address
+        + 32 // outpoint::tx_id
+        + 4 // outpoint::index
+    ;
+
     // The base (63 bytes) plus the max standard public key length (33 bytes) fits into one 100-byte unit.
     // Hence, all standard SPKs end up with a plurality of 1.
     const UTXO_UNIT_SIZE: usize = 100;
 
-    (UTXO_CONST_STORAGE + spk.script().len() + if has_covenant_id { HASH_SIZE } else { 0 }).div_ceil(UTXO_UNIT_SIZE) as u64
+    (UTXO_CONST_STORAGE
+        + spk.script().len()
+        + if has_covenant_id { HASH_SIZE } else { 0 }
+        + if is_static_address { UTXO_STATIC_ADDRESS_STORAGE } else { 0 })
+    .div_ceil(UTXO_UNIT_SIZE) as u64
 }
 
 pub trait UtxoPlurality {
@@ -106,13 +122,7 @@ pub trait UtxoPlurality {
 
 impl UtxoPlurality for UtxoEntry {
     fn plurality(&self) -> u64 {
-        utxo_plurality(&self.script_public_key, self.covenant_id.is_some())
-    }
-}
-
-impl UtxoPlurality for TransactionOutput {
-    fn plurality(&self) -> u64 {
-        utxo_plurality(&self.script_public_key, self.covenant.is_some())
+        utxo_plurality(&self.script_public_key, self.covenant_id.is_some(), self.static_address().is_some())
     }
 }
 
@@ -145,17 +155,17 @@ impl UtxoCell {
     pub fn new(plurality: u64, amount: u64) -> Self {
         Self { plurality, amount }
     }
+
+    /// Returns the cell of the UTXO that `output` creates. `is_static_address` tells whether the covenant id of the
+    /// output is a static address, which depends on the entry that its authorizing input spends.
+    pub fn from_output(output: &TransactionOutput, is_static_address: bool) -> Self {
+        Self::new(utxo_plurality(&output.script_public_key, output.covenant.is_some(), is_static_address), output.value)
+    }
 }
 
 impl From<&UtxoEntry> for UtxoCell {
     fn from(entry: &UtxoEntry) -> Self {
         Self::new(entry.plurality(), entry.amount)
-    }
-}
-
-impl From<&TransactionOutput> for UtxoCell {
-    fn from(output: &TransactionOutput) -> Self {
-        Self::new(output.plurality(), output.value)
     }
 }
 
@@ -400,7 +410,7 @@ impl MassCalculator {
         calc_storage_mass(
             tx.is_coinbase(),
             tx.populated_inputs().map(|(_, entry)| entry.into()),
-            tx.outputs().iter().map(|out| out.into()),
+            tx.outputs().iter().enumerate().map(|(i, out)| UtxoCell::from_output(out, tx.is_static_address_output(i))),
             self.storage_mass_parameter,
         )
         .map(ContextualMasses::new)
@@ -546,6 +556,7 @@ mod tests {
 
     const UTXO_CONST_STORAGE: u64 = 63;
     const UTXO_COVENANT_STORAGE: u64 = HASH_SIZE as u64;
+    const UTXO_STATIC_ADDRESS_STORAGE: u64 = 68;
     const UTXO_UNIT_SIZE: u64 = 100;
 
     #[test]
@@ -558,32 +569,107 @@ mod tests {
             let params: Params = net.into();
             let max_spk_len = (params.max_script_public_key_len as u64)
                 .min(params.block_mass_limits.compute.div_ceil(params.mass_per_script_pub_key_byte));
-            let max_plurality = (UTXO_CONST_STORAGE + UTXO_COVENANT_STORAGE + max_spk_len).div_ceil(UTXO_UNIT_SIZE); // see utxo_plurality
+            let max_plurality =
+                (UTXO_CONST_STORAGE + UTXO_COVENANT_STORAGE + UTXO_STATIC_ADDRESS_STORAGE + max_spk_len).div_ceil(UTXO_UNIT_SIZE); // see utxo_plurality
             let product = params.storage_mass_parameter.checked_mul(max_plurality).and_then(|x| x.checked_mul(max_plurality));
             // verify C·P^2 can never overflow
             assert!(product.is_some());
         }
 
         // verify P >= 1 also when the script is empty
-        assert!(utxo_plurality(&ScriptPublicKey::new(0, ScriptVec::from_slice(&[])), false) == 1);
+        assert!(utxo_plurality(&ScriptPublicKey::new(0, ScriptVec::from_slice(&[])), false, false) == 1);
         // Assert the UTXO_CONST_STORAGE=63, UTXO_COVENANT_STORAGE=32, UTXO_UNIT_SIZE=100 constants
-        assert!(utxo_plurality(&ScriptPublicKey::from_vec(0, vec![1; (UTXO_UNIT_SIZE - UTXO_CONST_STORAGE) as usize]), false) == 1);
         assert!(
-            utxo_plurality(&ScriptPublicKey::from_vec(0, vec![1; (UTXO_UNIT_SIZE - UTXO_CONST_STORAGE + 1) as usize]), false) == 2
+            utxo_plurality(&ScriptPublicKey::from_vec(0, vec![1; (UTXO_UNIT_SIZE - UTXO_CONST_STORAGE) as usize]), false, false) == 1
         );
-        assert!(utxo_plurality(&ScriptPublicKey::from_vec(0, vec![1; (UTXO_UNIT_SIZE - UTXO_CONST_STORAGE) as usize]), true) == 2);
+        assert!(
+            utxo_plurality(&ScriptPublicKey::from_vec(0, vec![1; (UTXO_UNIT_SIZE - UTXO_CONST_STORAGE + 1) as usize]), false, false)
+                == 2
+        );
+        assert!(
+            utxo_plurality(&ScriptPublicKey::from_vec(0, vec![1; (UTXO_UNIT_SIZE - UTXO_CONST_STORAGE) as usize]), true, false) == 2
+        );
         assert!(
             utxo_plurality(
                 &ScriptPublicKey::from_vec(0, vec![1; (2 * UTXO_UNIT_SIZE - UTXO_CONST_STORAGE - UTXO_COVENANT_STORAGE) as usize]),
-                true
+                true,
+                false
             ) == 2
         );
         assert!(
             utxo_plurality(
                 &ScriptPublicKey::from_vec(0, vec![1; (2 * UTXO_UNIT_SIZE - UTXO_CONST_STORAGE - UTXO_COVENANT_STORAGE + 1) as usize]),
-                true
+                true,
+                false
             ) == 3
         );
+    }
+
+    /// A UTXO that carries a static address is sized with the row that indexes the address
+    #[test]
+    fn test_static_address_plurality() {
+        // A covenant UTXO takes 95 bytes and its script, the row another 68
+        for (script_len, plurality, static_address_plurality) in [(5, 1, 2), (6, 2, 2), (37, 2, 2), (38, 2, 3), (105, 2, 3)] {
+            let spk = ScriptPublicKey::from_vec(0, vec![1; script_len]);
+            let entry = UtxoEntry::new(1, spk.clone(), 0, false, Some(1u64.into()));
+            let output = TransactionOutput::with_covenant(1, spk, Some(CovenantBinding::new(0, 1u64.into())));
+
+            assert_eq!(entry.plurality(), plurality);
+            assert_eq!(entry.with_static_address(true).plurality(), static_address_plurality);
+            assert_eq!(UtxoCell::from_output(&output, false).plurality, plurality);
+            assert_eq!(UtxoCell::from_output(&output, true).plurality, static_address_plurality);
+        }
+    }
+
+    /// An output that claims a static address is sized with its address key
+    #[test]
+    fn test_claim_output_serialized_size() {
+        let output =
+            |binding: CovenantBinding| TransactionOutput::with_covenant(1, ScriptPublicKey::from_vec(0, vec![1; 5]), Some(binding));
+        let binding = CovenantBinding::new(0, 1u64.into());
+        let claim = CovenantBinding::claim(0, 1u64.into(), 2u64.into());
+
+        assert_eq!(
+            transaction_output_estimated_serialized_size(&output(claim)),
+            transaction_output_estimated_serialized_size(&output(binding)) + HASH_SIZE as u64
+        );
+    }
+
+    /// The row of a static address counts for the transaction that claims the address, on both sides of one that
+    /// passes it on, and on the input side of the one that ends it
+    #[test]
+    fn test_static_address_storage_mass() {
+        let mc = MassCalculator::new(0, 0, 10u64.pow(12));
+        let claim = CovenantBinding::claim(0, 1u64.into(), 2u64.into());
+        // A covenant UTXO with this script takes two units, and three with the row
+        let spk = ScriptPublicKey::from_vec(0, vec![1; 38]);
+        let covenant_entry =
+            |amount: u64, covenant_id: kaspa_hashes::Hash| UtxoEntry::new(amount, spk.clone(), 0, false, Some(covenant_id));
+        let covenant_output =
+            |value: u64, binding: CovenantBinding| TransactionOutput::with_covenant(value, spk.clone(), Some(binding));
+
+        // Returns the storage mass of a transaction that spends `entry` into `output`
+        let storage_mass = |entry: UtxoEntry, output: TransactionOutput| {
+            let mut tx = generate_tx_from_amounts(&[entry.amount], &[output.value]);
+            tx.entries[0] = Some(entry);
+            tx.tx.outputs[0] = output;
+            mc.calc_contextual_masses(&tx.as_verifiable()).unwrap().storage_mass
+        };
+
+        // An output that claims an address under the covenant is charged for the row. One that continues the covenant is not
+        let parent = covenant_entry(4_000_000, 1u64.into());
+        assert_eq!(storage_mass(parent.clone(), covenant_output(4_000_000, claim)), 1_250_000);
+        assert_eq!(storage_mass(parent, covenant_output(4_000_000, CovenantBinding::new(0, 1u64.into()))), 0);
+
+        // An output that continues the address is sized like the entry it spends: three units at a lower value
+        let carrier = covenant_entry(3_000_000, claim.covenant_id).with_static_address(true);
+        assert_eq!(storage_mass(carrier, covenant_output(2_000_000, CovenantBinding::new(0, claim.covenant_id))), 1_500_000);
+
+        // The entry of an address that ends offsets more than the entry of a covenant output of its size
+        let output = TransactionOutput::new(500_000, ScriptPublicKey::from_vec(0, vec![]));
+        let carrier = covenant_entry(9_000_000, claim.covenant_id).with_static_address(true);
+        assert_eq!(storage_mass(carrier, output.clone()), 1_000_000);
+        assert_eq!(storage_mass(covenant_entry(9_000_000, claim.covenant_id), output), 1_555_556);
     }
 
     #[derive(Debug)]
@@ -862,6 +948,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             })
             .collect();
         MutableTransaction::with_entries(tx, entries)

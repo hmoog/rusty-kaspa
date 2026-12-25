@@ -4,6 +4,7 @@ use kaspa_consensus_core::{
 };
 use kaspa_hashes::Hash;
 use kaspa_txscript_errors::CovenantsError;
+use std::collections::HashSet;
 use std::{collections::HashMap, sync::LazyLock};
 
 /// Context for an input's specific authority over a subset of outputs.
@@ -55,6 +56,9 @@ pub struct CovenantsContext {
 
     /// Maps a covenant id to its shared transaction-wide context.
     pub shared_ctxs: HashMap<Hash, CovenantSharedContext>,
+
+    /// Maps an input index to the outputs that claim a static address under the covenant of that input.
+    pub claim_outputs: HashMap<usize, Vec<usize>>,
 }
 
 pub static EMPTY_COV_CONTEXT: LazyLock<CovenantsContext> = LazyLock::new(CovenantsContext::default);
@@ -73,6 +77,19 @@ impl CovenantsContext {
     /// Missing input contexts are treated as having zero authorized outputs.
     pub(crate) fn num_auth_outputs(&self, input_idx: usize) -> usize {
         self.input_ctxs.get(&input_idx).map_or(0, |ctx| ctx.auth_outputs.len())
+    }
+
+    /// Returns the absolute transaction output index of the k-th claim this input authorizes.
+    ///
+    /// Inputs that authorize no claim are treated as having zero claims.
+    pub(crate) fn auth_claim_index(&self, input_idx: usize, k: usize) -> Result<usize, CovenantsError> {
+        let claim_outputs = self.claim_outputs.get(&input_idx).map(Vec::as_slice).unwrap_or_default();
+        claim_outputs.get(k).copied().ok_or(CovenantsError::InvalidAuthClaimIndex(k, input_idx, claim_outputs.len()))
+    }
+
+    /// Returns the number of outputs that claim a static address under the covenant of this input.
+    pub(crate) fn num_auth_claims(&self, input_idx: usize) -> usize {
+        self.claim_outputs.get(&input_idx).map_or(0, Vec::len)
     }
 
     pub(crate) fn num_covenant_inputs(&self, covenant_id: Hash) -> usize {
@@ -98,11 +115,19 @@ impl CovenantsContext {
     /// Collects per-input and shared covenant relations from the transaction,
     /// validating covenant bindings and handling both continuation and genesis
     /// cases. Genesis outputs are validated but do not populate covenant contexts.
+    ///
+    /// A claim of a static address is validated and listed under the input that
+    /// authorizes it. A static address an input carries passes to at most one
+    /// output. Whether a claimed static address is free depends on the UTXO set
+    /// and is not checked here.
     pub fn from_tx(tx: &impl VerifiableTransaction) -> Result<Self, CovenantsError> {
         let mut ctx = CovenantsContext::default();
 
         // Aggregated per (authorizing input, covenant id) genesis groups.
         let mut genesis_ctxs: HashMap<(usize, Hash), Vec<usize>> = HashMap::new();
+
+        // Static addresses claimed so far.
+        let mut claimed_addresses: HashSet<Hash> = HashSet::new();
 
         for (i, (_, entry)) in tx.populated_inputs().enumerate() {
             if let Some(covenant_id) = entry.covenant_id {
@@ -111,7 +136,7 @@ impl CovenantsContext {
         }
 
         for (i, output) in tx.outputs().iter().enumerate() {
-            let Some(CovenantBinding { covenant_id, authorizing_input }) = output.covenant else {
+            let Some(CovenantBinding { covenant_id, authorizing_input, address_key }) = output.covenant else {
                 continue;
             };
 
@@ -120,6 +145,28 @@ impl CovenantsContext {
             let Some(utxo_entry) = tx.utxo(auth_input_idx) else {
                 return Err(CovenantsError::AuthInputOutOfBounds(i, authorizing_input));
             };
+
+            if let Some(address_key) = address_key {
+                // Claim case: the covenant of the authorizing input grants the static address under the address key.
+                // The address is validated by recomputing it and is claimed by this output alone. Like a genesis, the relation
+                // is not added to the per-input and shared contexts. It is listed among the claims of the input.
+
+                let Some(parent_covenant_id) = utxo_entry.covenant_id else {
+                    return Err(CovenantsError::ClaimWithoutParentCovenant(i, auth_input_idx));
+                };
+
+                if hashing::covenant_id::static_address(parent_covenant_id, address_key) != covenant_id {
+                    return Err(CovenantsError::WrongStaticAddress(i, covenant_id));
+                }
+
+                if !claimed_addresses.insert(covenant_id) {
+                    return Err(CovenantsError::DuplicateStaticAddressClaim(i, covenant_id));
+                }
+
+                ctx.claim_outputs.entry(auth_input_idx).or_default().push(i);
+
+                continue;
+            }
 
             match utxo_entry.covenant_id {
                 Some(input_covenant_id) if input_covenant_id == covenant_id => {
@@ -140,6 +187,16 @@ impl CovenantsContext {
                     // These relations are validated via covenant-id reconstruction, but are not added to the script-engine contexts.
 
                     genesis_ctxs.entry((auth_input_idx, covenant_id)).or_default().push(i);
+                }
+            }
+        }
+
+        // At most one output continues a static address that an input carries.
+        for (_, entry) in tx.populated_inputs() {
+            if let Some(static_address) = entry.static_address() {
+                let successors = ctx.num_covenant_outputs(static_address);
+                if successors > 1 {
+                    return Err(CovenantsError::MultipleStaticAddressSuccessors(static_address, successors));
                 }
             }
         }
@@ -210,6 +267,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: cov_id.map(|id| id.into()),
+                is_static_address: false,
             })
             .collect();
 
@@ -222,6 +280,7 @@ mod tests {
                 covenant: Some(CovenantBinding {
                     covenant_id: cfg.covenant_group.into(), // Correct for continuation, placeholder for genesis
                     authorizing_input: cfg.authorizing_input as u16,
+                    address_key: None,
                 }),
             })
             .collect();
@@ -383,6 +442,7 @@ mod tests {
                 covenant_42,
                 CovenantSharedContext { input_indices: vec![0], output_indices: vec![0] },
             )]),
+            ..Default::default()
         };
 
         assert_eq!(actual_ctx, expected_ctx);
@@ -398,6 +458,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
+            is_static_address: false,
         };
 
         let output = TransactionOutput {
@@ -406,6 +467,7 @@ mod tests {
             covenant: Some(CovenantBinding {
                 covenant_id: 1u64.into(),
                 authorizing_input: 1, // Out of bounds - only 1 input (index 0)
+                address_key: None,
             }),
         };
 
@@ -427,6 +489,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: Some(42u64.into()),
+            is_static_address: false,
         };
 
         // Outputs with no covenant bindings
@@ -445,8 +508,125 @@ mod tests {
         let expected_ctx = CovenantsContext {
             input_ctxs: HashMap::new(),
             shared_ctxs: HashMap::from_iter([(covenant_42, CovenantSharedContext { input_indices: vec![0], output_indices: vec![] })]),
+            ..Default::default()
         };
 
         assert_eq!(actual_ctx, expected_ctx);
+    }
+
+    /// Builds a version 2 transaction with one input per given covenant id and one output per given binding.
+    fn create_claim_tx(input_covenant_ids: Vec<Option<Hash>>, bindings: Vec<CovenantBinding>) -> (Transaction, Vec<UtxoEntry>) {
+        let inputs = (0..input_covenant_ids.len())
+            .map(|i| TransactionInput::new(TransactionOutpoint::new((i as u64).into(), 0), vec![], 0, 0))
+            .collect();
+        let utxos = input_covenant_ids
+            .into_iter()
+            .map(|covenant_id| UtxoEntry {
+                amount: 1000,
+                script_public_key: Default::default(),
+                block_daa_score: 0,
+                is_coinbase: false,
+                covenant_id,
+                is_static_address: false,
+            })
+            .collect();
+        let outputs = bindings
+            .into_iter()
+            .map(|binding| TransactionOutput { value: 100, script_public_key: Default::default(), covenant: Some(binding) })
+            .collect();
+
+        let mut tx = Transaction::new(2, inputs, outputs, 0, SubnetworkId::default(), 0, vec![]);
+        tx.finalize();
+        (tx, utxos)
+    }
+
+    #[test]
+    fn test_claim_is_listed_under_its_input_only() {
+        let parent: Hash = 7u64.into();
+        let key: Hash = 9u64.into();
+
+        // Output 0 continues the parent covenant and output 1 claims a static address under it
+        let (tx, utxos) =
+            create_claim_tx(vec![Some(parent)], vec![CovenantBinding::new(0, parent), CovenantBinding::claim(0, parent, key)]);
+        assert_eq!(tx.outputs[1].covenant.unwrap().covenant_id, hashing::covenant_id::static_address(parent, key));
+        assert_eq!(tx.claimed_static_addresses().collect::<Vec<_>>(), vec![hashing::covenant_id::static_address(parent, key)]);
+
+        let actual_ctx = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos)).unwrap();
+        let expected_ctx = CovenantsContext {
+            input_ctxs: HashMap::from_iter([(0, CovenantInputContext { auth_outputs: vec![0] })]),
+            shared_ctxs: HashMap::from_iter([(parent, CovenantSharedContext { input_indices: vec![0], output_indices: vec![0] })]),
+            claim_outputs: HashMap::from_iter([(0, vec![1])]),
+        };
+        assert_eq!(actual_ctx, expected_ctx);
+
+        assert_eq!(actual_ctx.num_auth_claims(0), 1);
+        assert_eq!(actual_ctx.auth_claim_index(0, 0), Ok(1));
+        assert_eq!(actual_ctx.auth_claim_index(0, 1), Err(CovenantsError::InvalidAuthClaimIndex(1, 0, 1)));
+        assert_eq!(actual_ctx.num_auth_claims(1), 0);
+        assert_eq!(actual_ctx.auth_claim_index(1, 0), Err(CovenantsError::InvalidAuthClaimIndex(0, 1, 0)));
+    }
+
+    #[test]
+    fn test_claim_needs_a_parent_covenant() {
+        let (tx, utxos) = create_claim_tx(vec![None], vec![CovenantBinding::claim(0, 7u64.into(), 9u64.into())]);
+        let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos));
+        assert_eq!(result, Err(CovenantsError::ClaimWithoutParentCovenant(0, 0)));
+    }
+
+    #[test]
+    fn test_claim_under_another_covenant_is_rejected() {
+        // The address is the one covenant 8 grants under the key, but the authorizing input carries covenant 7
+        let binding = CovenantBinding::claim(0, 8u64.into(), 9u64.into());
+        let (tx, utxos) = create_claim_tx(vec![Some(7u64.into())], vec![binding]);
+        let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos));
+        assert_eq!(result, Err(CovenantsError::WrongStaticAddress(0, binding.covenant_id)));
+    }
+
+    #[test]
+    fn test_claim_with_a_foreign_address_is_rejected() {
+        // A claim cannot name an address of its own choosing, such as the id of the parent covenant
+        let parent: Hash = 7u64.into();
+        let binding = CovenantBinding { authorizing_input: 0, covenant_id: parent, address_key: Some(9u64.into()) };
+        let (tx, utxos) = create_claim_tx(vec![Some(parent)], vec![binding]);
+        let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos));
+        assert_eq!(result, Err(CovenantsError::WrongStaticAddress(0, parent)));
+    }
+
+    #[test]
+    fn test_static_address_passes_to_at_most_one_output() {
+        let covenant_id: Hash = 7u64.into();
+        let marked = |utxos: Vec<UtxoEntry>| utxos.into_iter().map(|entry| entry.with_static_address(true)).collect::<Vec<_>>();
+
+        let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], vec![CovenantBinding::new(0, covenant_id)]);
+        assert!(CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, marked(utxos))).is_ok());
+
+        // An ordinary covenant id passes to both outputs
+        let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], vec![CovenantBinding::new(0, covenant_id); 2]);
+        assert!(CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos.clone())).is_ok());
+        let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, marked(utxos)));
+        assert_eq!(result, Err(CovenantsError::MultipleStaticAddressSuccessors(covenant_id, 2)));
+
+        // A static address grants addresses of its own, next to the one output it passes to
+        let bindings = vec![
+            CovenantBinding::new(0, covenant_id),
+            CovenantBinding::claim(0, covenant_id, 9u64.into()),
+            CovenantBinding::claim(0, covenant_id, 10u64.into()),
+        ];
+        let (tx, utxos) = create_claim_tx(vec![Some(covenant_id)], bindings);
+        let ctx = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, marked(utxos))).unwrap();
+        assert_eq!(ctx.num_auth_claims(0), 2);
+    }
+
+    #[test]
+    fn test_claim_twice_in_one_transaction_is_rejected() {
+        // Two inputs of the parent covenant each authorize a claim of the same address
+        let parent: Hash = 7u64.into();
+        let key: Hash = 9u64.into();
+        let (tx, utxos) = create_claim_tx(
+            vec![Some(parent), Some(parent)],
+            vec![CovenantBinding::claim(0, parent, key), CovenantBinding::claim(1, parent, key)],
+        );
+        let result = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos));
+        assert_eq!(result, Err(CovenantsError::DuplicateStaticAddressClaim(1, hashing::covenant_id::static_address(parent, key))));
     }
 }

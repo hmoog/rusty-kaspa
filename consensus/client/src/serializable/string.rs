@@ -33,6 +33,8 @@ pub struct SerializableUtxoEntry {
     pub block_daa_score: String,
     pub is_coinbase: bool,
     pub covenant_id: Option<Hash>,
+    #[serde(default)]
+    pub is_static_address: bool,
 }
 
 impl AsRef<SerializableUtxoEntry> for SerializableUtxoEntry {
@@ -51,6 +53,7 @@ impl From<&UtxoEntryReference> for SerializableUtxoEntry {
             block_daa_score: utxo.block_daa_score.to_string(),
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
+            is_static_address: utxo.is_static_address,
         }
     }
 }
@@ -64,6 +67,7 @@ impl From<&cctx::UtxoEntry> for SerializableUtxoEntry {
             block_daa_score: utxo.block_daa_score.to_string(),
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
+            is_static_address: utxo.is_static_address,
         }
     }
 }
@@ -77,6 +81,7 @@ impl TryFrom<&SerializableUtxoEntry> for cctx::UtxoEntry {
             block_daa_score: utxo.block_daa_score.parse()?,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
+            is_static_address: utxo.is_static_address,
         })
     }
 }
@@ -124,6 +129,7 @@ impl TryFrom<&SerializableTransactionInput> for UtxoEntryReference {
             block_daa_score: input.utxo.block_daa_score.parse()?,
             is_coinbase: input.utxo.is_coinbase,
             covenant_id: input.utxo.covenant_id,
+            is_static_address: input.utxo.is_static_address,
         };
 
         Ok(Self { utxo: Arc::new(utxo) })
@@ -203,24 +209,39 @@ impl TryFrom<&TransactionInput> for SerializableTransactionInput {
 pub struct SerializableCovenantBinding {
     authorizing_input: u16,
     covenant_id: Hash,
+    address_key: Option<Hash>,
 }
 
 impl From<cctx::CovenantBinding> for SerializableCovenantBinding {
     fn from(covenant: cctx::CovenantBinding) -> Self {
-        Self { authorizing_input: covenant.authorizing_input, covenant_id: covenant.covenant_id }
+        Self { authorizing_input: covenant.authorizing_input, covenant_id: covenant.covenant_id, address_key: covenant.address_key }
     }
 }
 
 impl From<CovenantBinding> for SerializableCovenantBinding {
     fn from(covenant: CovenantBinding) -> Self {
-        Self { authorizing_input: covenant.get_authorizing_input(), covenant_id: covenant.get_covenant_id() }
+        Self {
+            authorizing_input: covenant.get_authorizing_input(),
+            covenant_id: covenant.get_covenant_id(),
+            address_key: covenant.get_address_key(),
+        }
+    }
+}
+
+impl From<SerializableCovenantBinding> for CovenantBinding {
+    fn from(covenant: SerializableCovenantBinding) -> Self {
+        Self::with_address_key(covenant.authorizing_input, covenant.covenant_id, covenant.address_key)
     }
 }
 
 impl TryFrom<SerializableCovenantBinding> for cctx::CovenantBinding {
     type Error = Error;
     fn try_from(covenant: SerializableCovenantBinding) -> Result<Self> {
-        Ok(Self { authorizing_input: covenant.authorizing_input, covenant_id: covenant.covenant_id })
+        Ok(Self {
+            authorizing_input: covenant.authorizing_input,
+            covenant_id: covenant.covenant_id,
+            address_key: covenant.address_key,
+        })
     }
 }
 
@@ -261,7 +282,7 @@ impl TryFrom<SerializableTransactionOutput> for cctx::TransactionOutput {
 impl TryFrom<&SerializableTransactionOutput> for TransactionOutput {
     type Error = Error;
     fn try_from(output: &SerializableTransactionOutput) -> Result<Self> {
-        let covenant = output.covenant.as_ref().map(|covenant| CovenantBinding::new(covenant.authorizing_input, covenant.covenant_id));
+        let covenant = output.covenant.clone().map(CovenantBinding::from);
 
         Ok(TransactionOutput::new(output.value.parse()?, output.script_public_key.clone(), covenant))
     }

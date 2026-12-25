@@ -1,8 +1,124 @@
 use super::utxo_view::UtxoView;
 use crate::HashMap;
 use crate::tx::*;
+use core::ops::Deref;
+use hashbrown::hash_map::Entry;
+use kaspa_hashes::Hash;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-pub type UtxoCollection = HashMap<TransactionOutpoint, UtxoEntry>;
+/// A collection of UTXO entries by outpoint, which also finds the entry that carries a static address.
+///
+/// The entries are read as those of a map and change through the methods of this type, which keep the static
+/// addresses in step with them. At most one entry carries a given static address, as in a UTXO set and in each
+/// side of the diff between two of them. It is serialized as the map of its entries.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct UtxoCollection {
+    entries: HashMap<TransactionOutpoint, UtxoEntry>,
+    /// The static addresses the entries carry, each with the outpoint of its entry.
+    static_addresses: HashMap<Hash, TransactionOutpoint>,
+}
+
+impl UtxoCollection {
+    /// Returns the entry under the outpoint.
+    pub fn get(&self, outpoint: &TransactionOutpoint) -> Option<&UtxoEntry> {
+        self.entries.get(outpoint)
+    }
+
+    /// Inserts the entry under the outpoint and returns the entry it replaces.
+    pub fn insert(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> Option<UtxoEntry> {
+        let static_address = entry.static_address();
+        let replaced = self.entries.insert(outpoint, entry);
+        if let Some(replaced) = &replaced {
+            self.forget_static_address(replaced);
+        }
+        if let Some(static_address) = static_address {
+            let carrier = self.static_addresses.insert(static_address, outpoint);
+            debug_assert!(carrier.is_none(), "two entries carry one static address");
+        }
+        replaced
+    }
+
+    /// Inserts the entry under the outpoint unless the collection holds one under it, and returns whether it did.
+    pub(crate) fn insert_if_vacant(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> bool {
+        let Entry::Vacant(vacant) = self.entries.entry(outpoint) else { return false };
+        if let Some(static_address) = entry.static_address() {
+            let carrier = self.static_addresses.insert(static_address, outpoint);
+            debug_assert!(carrier.is_none(), "two entries carry one static address");
+        }
+        vacant.insert(entry);
+        true
+    }
+
+    /// Removes the entry under the outpoint and returns it.
+    pub fn remove(&mut self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
+        let removed = self.entries.remove(outpoint)?;
+        self.forget_static_address(&removed);
+        Some(removed)
+    }
+
+    /// Removes all entries.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.static_addresses.clear();
+    }
+
+    /// Returns the static addresses the entries carry, each with the outpoint of its entry.
+    pub fn static_addresses(&self) -> impl ExactSizeIterator<Item = (Hash, TransactionOutpoint)> + Clone + '_ {
+        self.static_addresses.iter().map(|(static_address, outpoint)| (*static_address, *outpoint))
+    }
+
+    /// Forgets the static address of an entry that left the collection.
+    fn forget_static_address(&mut self, entry: &UtxoEntry) {
+        if let Some(static_address) = entry.static_address() {
+            self.static_addresses.remove(&static_address);
+        }
+    }
+}
+
+impl Deref for UtxoCollection {
+    type Target = HashMap<TransactionOutpoint, UtxoEntry>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl From<HashMap<TransactionOutpoint, UtxoEntry>> for UtxoCollection {
+    fn from(entries: HashMap<TransactionOutpoint, UtxoEntry>) -> Self {
+        let static_addresses = entries
+            .iter()
+            .filter_map(|(outpoint, entry)| entry.static_address().map(|static_address| (static_address, *outpoint)))
+            .collect();
+        Self { entries, static_addresses }
+    }
+}
+
+impl FromIterator<(TransactionOutpoint, UtxoEntry)> for UtxoCollection {
+    fn from_iter<I: IntoIterator<Item = (TransactionOutpoint, UtxoEntry)>>(iter: I) -> Self {
+        iter.into_iter().collect::<HashMap<_, _>>().into()
+    }
+}
+
+impl IntoIterator for UtxoCollection {
+    type Item = (TransactionOutpoint, UtxoEntry);
+    type IntoIter = <HashMap<TransactionOutpoint, UtxoEntry> as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl Serialize for UtxoCollection {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Serialize::serialize(&self.entries, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for UtxoCollection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <HashMap<TransactionOutpoint, UtxoEntry>>::deserialize(deserializer).map(Self::from)
+    }
+}
 
 pub trait UtxoCollectionExtensions {
     /// Checks if the `outpoint` key exists with an entry that holds `entry.block_daa_score == daa_score`
@@ -28,6 +144,10 @@ pub trait UtxoCollectionExtensions {
 impl UtxoView for UtxoCollection {
     fn get(&self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
         self.get(outpoint).cloned()
+    }
+
+    fn resolve_static_address(&self, static_address: &Hash) -> Option<TransactionOutpoint> {
+        self.static_addresses.get(static_address).copied()
     }
 }
 

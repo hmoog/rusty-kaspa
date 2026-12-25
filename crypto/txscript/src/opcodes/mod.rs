@@ -8,6 +8,7 @@ use crate::{
     data_stack::{OpcodeData, StackEntry, serialize_i64},
 };
 use blake2b_simd::Params;
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
 use kaspa_consensus_core::hashing::sighash::SigHashReusedValues;
 use kaspa_consensus_core::hashing::sighash_type::SigHashType;
 use kaspa_consensus_core::mass::ScriptUnits;
@@ -1505,8 +1506,45 @@ opcode_list! {
 
     }
 
-    opcode OpUnknown219<0xdb, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown220<0xdc, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
+    opcode OpAuthClaimCount<0xdb, 1>(self, vm) {
+        match vm.script_source {
+            ScriptSource::TxInput{tx, ..} => {
+                if tx.tx().version < TX_VERSION_STATIC_ADDRESSES {
+                    return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+                }
+                let [input_idx]: [i32; 1] = vm.dstack.pop_items()?;
+                let input_idx = i32_to_usize(input_idx)?;
+                if input_idx >= tx.inputs().len() {
+                    return Err(TxScriptError::InvalidInputIndex(input_idx.try_into().expect("casted above"), tx.inputs().len()));
+                }
+                let count = vm.covenants_ctx.num_auth_claims(input_idx);
+                push_number(count as i64, vm)
+            },
+            _ => Err(TxScriptError::InvalidSource("OpAuthClaimCount only applies to transaction inputs".to_string()))
+        }
+
+
+    }
+
+    opcode OpAuthClaimIdx<0xdc, 1>(self, vm) {
+        match vm.script_source {
+            ScriptSource::TxInput{tx, ..} => {
+                if tx.tx().version < TX_VERSION_STATIC_ADDRESSES {
+                    return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+                }
+                let [input_idx, k] = i32s_to_usizes(vm.dstack.pop_items()?)?;
+                if input_idx >= tx.inputs().len() {
+                    return Err(TxScriptError::InvalidInputIndex(input_idx.try_into().expect("casted above"), tx.inputs().len()));
+                }
+                let output_idx = vm.covenants_ctx.auth_claim_index(input_idx, k)?;
+                push_number(output_idx as i64, vm)
+            },
+            _ => Err(TxScriptError::InvalidSource("OpAuthClaimIdx only applies to transaction inputs".to_string()))
+        }
+
+
+    }
+
     opcode OpUnknown221<0xdd, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpUnknown222<0xde, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpUnknown223<0xdf, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
@@ -1695,8 +1733,6 @@ mod test {
     fn test_opcode_invalid() {
         let tests: Vec<Box<dyn OpCodeImplementation<PopulatedTransaction, SigHashReusedValuesUnsync>>> = vec![
             opcodes::OpUnknown202::empty().expect("Should accept empty"),
-            opcodes::OpUnknown219::empty().expect("Should accept empty"),
-            opcodes::OpUnknown220::empty().expect("Should accept empty"),
             opcodes::OpUnknown221::empty().expect("Should accept empty"),
             opcodes::OpUnknown222::empty().expect("Should accept empty"),
             opcodes::OpUnknown223::empty().expect("Should accept empty"),
@@ -4278,6 +4314,7 @@ mod test {
         use crate::script_builder::{ScriptBuilder, ScriptBuilderResult};
         use crate::{EngineCtx, MAX_SCRIPT_ELEMENT_SIZE, pay_to_script_hash_script};
         use crate::{SpkEncoding, opcodes::codes};
+        use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
         use kaspa_consensus_core::hashing::sighash::SigHashReusedValuesUnsync;
         use kaspa_consensus_core::subnets::SubnetworkId;
         use kaspa_consensus_core::tx::{
@@ -4349,28 +4386,28 @@ mod test {
                 TransactionOutput {
                     value: 11,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 0, covenant_id: Hash::from_u64_word(1) }),
+                    covenant: Some(CovenantBinding { authorizing_input: 0, covenant_id: Hash::from_u64_word(1), address_key: None }),
                 },
                 TransactionOutput {
                     value: 22,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 3, covenant_id: Hash::from_u64_word(1) }),
+                    covenant: Some(CovenantBinding { authorizing_input: 3, covenant_id: Hash::from_u64_word(1), address_key: None }),
                 },
                 TransactionOutput {
                     value: 33,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 1, covenant_id: Hash::from_u64_word(2) }),
+                    covenant: Some(CovenantBinding { authorizing_input: 1, covenant_id: Hash::from_u64_word(2), address_key: None }),
                 },
                 TransactionOutput::new(44, ScriptPublicKey::new(0, spk.clone().into())),
                 TransactionOutput {
                     value: 55,
                     script_public_key: ScriptPublicKey::new(0, spk.clone().into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 3, covenant_id: Hash::from_u64_word(1) }),
+                    covenant: Some(CovenantBinding { authorizing_input: 3, covenant_id: Hash::from_u64_word(1), address_key: None }),
                 },
                 TransactionOutput {
                     value: 66,
                     script_public_key: ScriptPublicKey::new(0, spk.into()),
-                    covenant: Some(CovenantBinding { authorizing_input: 4, covenant_id: Hash::from_u64_word(2) }),
+                    covenant: Some(CovenantBinding { authorizing_input: 4, covenant_id: Hash::from_u64_word(2), address_key: None }),
                 },
             ];
 
@@ -4621,6 +4658,87 @@ mod test {
             let spk_missing = script(|sb| sb.add_i64(0)?.add_i64(2)?.add_op(codes::OpAuthOutputIdx));
             let err = run_script(&tx, entries, 0, spk_missing).expect_err("cov output idx missing");
             assert!(matches!(err, TxScriptError::CovenantsError(CovenantsError::InvalidAuthCovOutIndex(2, 0, 1))));
+        }
+
+        /// Builds a transaction of the given version whose inputs 0 and 1 carry covenant ids, under which
+        /// outputs 1 and 3 and output 2 claim static addresses.
+        fn create_transaction_with_claims(version: u16) -> (Transaction, Vec<UtxoEntry>) {
+            let sig_script = ScriptBuilder::new().add_op(codes::OpTrue).expect("sig script build").drain();
+            let inputs = (0..3).map(|i| TransactionInput::new(TransactionOutpoint::new(Hash::default(), i), sig_script.clone(), 0, 0));
+
+            let spk = ScriptPublicKey::new(0, ScriptBuilder::new().add_op(codes::OpTrue).expect("spk build").drain().into());
+            let (covenant_id_1, covenant_id_2) = (Hash::from_u64_word(1), Hash::from_u64_word(2));
+            let outputs = [
+                Some(CovenantBinding::new(0, covenant_id_1)),
+                Some(CovenantBinding::claim(0, covenant_id_1, Hash::from_u64_word(11))),
+                Some(CovenantBinding::claim(1, covenant_id_2, Hash::from_u64_word(12))),
+                Some(CovenantBinding::claim(0, covenant_id_1, Hash::from_u64_word(13))),
+                None,
+            ]
+            .map(|covenant| TransactionOutput::with_covenant(11, spk.clone(), covenant));
+
+            let mut tx =
+                Transaction::new(version, inputs.collect(), outputs.to_vec(), 0, SubnetworkId::from_bytes([9u8; 20]), 0, vec![]);
+            tx.finalize();
+
+            let entries = [Some(covenant_id_1), Some(covenant_id_2), None]
+                .map(|covenant_id| UtxoEntry::new(1000, spk.clone(), 0, false, covenant_id));
+
+            (tx, entries.to_vec())
+        }
+
+        #[test]
+        fn auth_claim_count() {
+            let (tx, entries) = create_transaction_with_claims(TX_VERSION_STATIC_ADDRESSES);
+
+            for (input_idx, expected_count) in [(0, 2), (1, 1), (2, 0)] {
+                let spk = script(|sb| {
+                    sb.add_i64(input_idx)?.add_op(codes::OpAuthClaimCount)?.add_i64(expected_count)?.add_op(codes::OpEqual)
+                });
+                run_script(&tx, entries.clone(), 0, spk).expect("auth claim count");
+            }
+
+            // The transaction has three inputs
+            let spk_invalid = script(|sb| sb.add_i64(3)?.add_op(codes::OpAuthClaimCount));
+            let err = run_script(&tx, entries.clone(), 0, spk_invalid).expect_err("auth claim count invalid input");
+            assert!(matches!(err, TxScriptError::InvalidInputIndex(3, 3)));
+
+            // The opcode is invalid in a transaction below version 2
+            let (tx, entries) = create_transaction_with_claims(TX_VERSION_STATIC_ADDRESSES - 1);
+            let spk = script(|sb| sb.add_i64(0)?.add_op(codes::OpAuthClaimCount));
+            let err = run_script(&tx, entries, 0, spk).expect_err("auth claim count below version 2");
+            assert!(matches!(err, TxScriptError::InvalidOpcode(_)));
+        }
+
+        #[test]
+        fn auth_claim_idx() {
+            let (tx, entries) = create_transaction_with_claims(TX_VERSION_STATIC_ADDRESSES);
+
+            for (input_idx, claim_idx, expected_output_idx) in [(0, 0, 1), (0, 1, 3), (1, 0, 2)] {
+                let spk = script(|sb| {
+                    sb.add_i64(input_idx)?
+                        .add_i64(claim_idx)?
+                        .add_op(codes::OpAuthClaimIdx)?
+                        .add_i64(expected_output_idx)?
+                        .add_op(codes::OpEqual)
+                });
+                run_script(&tx, entries.clone(), 0, spk).unwrap();
+            }
+
+            let spk_missing = script(|sb| sb.add_i64(0)?.add_i64(2)?.add_op(codes::OpAuthClaimIdx));
+            let err = run_script(&tx, entries.clone(), 0, spk_missing).expect_err("auth claim idx missing");
+            assert!(matches!(err, TxScriptError::CovenantsError(CovenantsError::InvalidAuthClaimIndex(2, 0, 2))));
+
+            // The transaction has three inputs
+            let spk_invalid = script(|sb| sb.add_i64(3)?.add_i64(0)?.add_op(codes::OpAuthClaimIdx));
+            let err = run_script(&tx, entries.clone(), 0, spk_invalid).expect_err("auth claim idx invalid input");
+            assert!(matches!(err, TxScriptError::InvalidInputIndex(3, 3)));
+
+            // The opcode is invalid in a transaction below version 2
+            let (tx, entries) = create_transaction_with_claims(TX_VERSION_STATIC_ADDRESSES - 1);
+            let spk = script(|sb| sb.add_i64(0)?.add_i64(0)?.add_op(codes::OpAuthClaimIdx));
+            let err = run_script(&tx, entries, 0, spk).expect_err("auth claim idx below version 2");
+            assert!(matches!(err, TxScriptError::InvalidOpcode(_)));
         }
 
         #[test]

@@ -375,6 +375,13 @@ from!(item: RpcResult<&kaspa_rpc_core::GetUtxosByCovenantIdsResponse>, protowire
     }
 });
 
+from!(item: &kaspa_rpc_core::ResolveStaticAddressRequest, protowire::ResolveStaticAddressRequestMessage, {
+    Self { static_address: item.static_address.to_string() }
+});
+from!(item: RpcResult<&kaspa_rpc_core::ResolveStaticAddressResponse>, protowire::ResolveStaticAddressResponseMessage, {
+    Self { entry: item.entry.as_ref().map(|x| x.into()), error: None }
+});
+
 from!(item: &kaspa_rpc_core::GetBalanceByAddressRequest, protowire::GetBalanceByAddressRequestMessage, {
     Self { address: (&item.address).into() }
 });
@@ -995,6 +1002,13 @@ try_from!(item: &protowire::GetUtxosByCovenantIdsResponseMessage, RpcResult<kasp
     }
 });
 
+try_from!(item: &protowire::ResolveStaticAddressRequestMessage, kaspa_rpc_core::ResolveStaticAddressRequest, {
+    Self { static_address: RpcHash::from_str(&item.static_address)? }
+});
+try_from!(item: &protowire::ResolveStaticAddressResponseMessage, RpcResult<kaspa_rpc_core::ResolveStaticAddressResponse>, {
+    Self { entry: item.entry.as_ref().map(|x| x.try_into()).transpose()? }
+});
+
 try_from!(item: &protowire::GetBalanceByAddressRequestMessage, kaspa_rpc_core::GetBalanceByAddressRequest, {
     Self { address: item.address.as_str().try_into()? }
 });
@@ -1314,7 +1328,7 @@ mod tests {
         let tx = Transaction::new(
             1,
             vec![TransactionInput::new_with_compute_budget(TransactionOutpoint::new(covenant_id, 2), vec![1, 2], 9, 456)],
-            vec![TransactionOutput::with_covenant(12300, script, Some(CovenantBinding { authorizing_input: 0, covenant_id }))],
+            vec![TransactionOutput::with_covenant(12300, script, Some(CovenantBinding::new(0, covenant_id)))],
             7,
             SUBNETWORK_ID_NATIVE,
             0,

@@ -3,7 +3,6 @@ use super::{
     utxo_error::{UtxoAlgebraError, UtxoResult},
 };
 use crate::tx::{TransactionOutpoint, UtxoEntry, VerifiableTransaction};
-use hashbrown::hash_map::Entry::Vacant;
 #[cfg(feature = "mem_size")]
 use kaspa_utils::mem_size::MemSizeEstimator;
 use serde::{Deserialize, Serialize};
@@ -22,7 +21,10 @@ pub struct UtxoDiff {
 #[cfg(feature = "mem_size")]
 impl MemSizeEstimator for UtxoDiff {
     fn estimate_mem_bytes(&self) -> usize {
-        size_of::<Self>() + (self.add.len() + self.remove.len()) * (size_of::<TransactionOutpoint>() + size_of::<UtxoEntry>())
+        size_of::<Self>()
+            + (self.add.len() + self.remove.len()) * (size_of::<TransactionOutpoint>() + size_of::<UtxoEntry>())
+            + (self.add.static_addresses().len() + self.remove.static_addresses().len())
+                * (size_of::<kaspa_hashes::Hash>() + size_of::<TransactionOutpoint>())
     }
 }
 
@@ -239,7 +241,8 @@ impl UtxoDiff {
                 block_daa_score,
                 is_coinbase,
                 output.covenant.map(|x| x.covenant_id),
-            );
+            )
+            .with_static_address(transaction.is_static_address_output(i));
             self.add_entry(outpoint, entry)?;
         }
         Ok(())
@@ -248,9 +251,7 @@ impl UtxoDiff {
     fn remove_entry(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) -> UtxoResult<()> {
         if self.add.contains_with_daa_score(outpoint, entry.block_daa_score) {
             self.add.remove(outpoint);
-        } else if let Vacant(e) = self.remove.entry(*outpoint) {
-            e.insert(entry.clone());
-        } else {
+        } else if !self.remove.insert_if_vacant(*outpoint, entry.clone()) {
             return Err(UtxoAlgebraError::DoubleRemoveCall(*outpoint));
         }
         Ok(())
@@ -259,9 +260,7 @@ impl UtxoDiff {
     fn add_entry(&mut self, outpoint: TransactionOutpoint, entry: UtxoEntry) -> UtxoResult<()> {
         if self.remove.contains_with_daa_score(&outpoint, entry.block_daa_score) {
             self.remove.remove(&outpoint);
-        } else if let Vacant(e) = self.add.entry(outpoint) {
-            e.insert(entry);
-        } else {
+        } else if !self.add.insert_if_vacant(outpoint, entry) {
             return Err(UtxoAlgebraError::DoubleAddCall(outpoint));
         }
         Ok(())
@@ -642,5 +641,73 @@ mod tests {
         assert!(remove_b.is_coinbase);
         assert_eq!(remove_b.script_public_key.script(), [0xde, 0xad, 0xbe, 0xef].as_slice());
         assert_eq!(remove_b.covenant_id, None);
+    }
+
+    /// The sides of a diff find an entry by the static address it carries, however the diff came to hold it.
+    #[test]
+    fn test_static_addresses_follow_the_entries() {
+        use crate::utxo::utxo_view::UtxoView;
+        use kaspa_hashes::Hash;
+
+        let outpoint = |i: u64| TransactionOutpoint::new(Hash::from_u64_word(i), 0);
+        let covenant_id = Hash::from_u64_word(77);
+        let marked = |daa_score: u64| {
+            UtxoEntry::new(10, ScriptPublicKey::default(), daa_score, false, Some(covenant_id)).with_static_address(true)
+        };
+        let ordinary = UtxoEntry::new(10, ScriptPublicKey::default(), 0, false, Some(covenant_id));
+
+        // The id is carried by the first output, next to an output that carries it as an ordinary covenant id
+        let mut diff = UtxoDiff::default();
+        diff.add_entry(outpoint(1), marked(1)).unwrap();
+        diff.add_entry(outpoint(9), ordinary.clone()).unwrap();
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(diff.removed().resolve_static_address(&covenant_id), None);
+
+        // and passes to the second one
+        let mut step = UtxoDiff::default();
+        step.remove_entry(&outpoint(1), &marked(1)).unwrap();
+        step.add_entry(outpoint(2), marked(2)).unwrap();
+        assert_eq!(step.removed().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(step.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
+
+        diff.with_diff_in_place(&step).unwrap();
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
+        assert_eq!(diff.removed().resolve_static_address(&covenant_id), None);
+        assert_eq!(diff.added().static_addresses().collect::<Vec<_>>(), vec![(covenant_id, outpoint(2))]);
+
+        // A reversed diff finds on each side what the other side held
+        assert_eq!(step.as_reversed().added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(step.as_reversed().removed().resolve_static_address(&covenant_id), Some(outpoint(2)));
+        let reversed = step.clone().to_reversed();
+        assert_eq!(reversed.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(reversed.removed().resolve_static_address(&covenant_id), Some(outpoint(2)));
+
+        // Undoing the step returns the address to the first output
+        diff.with_diff_in_place(&step.as_reversed()).unwrap();
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
+
+        // A diff read from its bytes finds the addresses again
+        let decoded: UtxoDiff = bincode::deserialize(&bincode::serialize(&step).unwrap()).unwrap();
+        assert_eq!(decoded, step);
+        assert_eq!(decoded.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
+
+        // The diff between two states that carry the address at different outputs moves it
+        let first = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(1), marked(1))]), UtxoCollection::default());
+        let second = UtxoDiff::new(UtxoCollection::from_iter([(outpoint(2), marked(2))]), UtxoCollection::default());
+        let between = first.diff_from(&second).unwrap();
+        assert_eq!(between.removed().resolve_static_address(&covenant_id), Some(outpoint(1)));
+        assert_eq!(between.added().resolve_static_address(&covenant_id), Some(outpoint(2)));
+
+        // Spending the output without a successor leaves no output that carries the address
+        diff.remove_entry(&outpoint(1), &marked(1)).unwrap();
+        assert_eq!(diff.added().resolve_static_address(&covenant_id), None);
+        assert_eq!(diff.added().static_addresses().count(), 0);
+
+        // Nor does an entry without the address that replaces the one which carries it
+        let mut collection = UtxoCollection::from_iter([(outpoint(1), marked(1))]);
+        assert_eq!(collection.insert(outpoint(1), ordinary.clone()), Some(marked(1)));
+        assert_eq!(collection.resolve_static_address(&covenant_id), None);
+        assert_eq!(collection.insert(outpoint(1), marked(2)), Some(ordinary));
+        assert_eq!(collection.resolve_static_address(&covenant_id), Some(outpoint(1)));
     }
 }

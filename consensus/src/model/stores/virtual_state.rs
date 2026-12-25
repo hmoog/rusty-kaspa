@@ -246,7 +246,8 @@ impl VirtualStores {
     pub fn new(db: Arc<DB>, lkg_virtual_state: LkgVirtualState, utxoset_cache_policy: CachePolicy) -> Self {
         Self {
             state: DbVirtualStateStore::new(db.clone(), lkg_virtual_state),
-            utxo_set: DbUtxoSetStore::new(db, utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxoset.into()),
+            utxo_set: DbUtxoSetStore::new(db, utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxoset.into())
+                .with_static_addresses(utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxosetStaticAddresses.into()),
         }
     }
 }
@@ -494,7 +495,7 @@ mod tests {
                 Some(Hash::from_bytes([0x5a; 32])),
             ),
         );
-        let diff = UtxoDiff { add, remove: Default::default() };
+        let diff = UtxoDiff { add: add.into(), remove: Default::default() };
 
         let state = Arc::new(VirtualState {
             parents: vec![Hash::from_bytes([0x99; 32])],

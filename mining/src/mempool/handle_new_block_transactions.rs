@@ -86,6 +86,11 @@ impl Mempool {
                 transactions_to_remove.insert(*redeemer_id);
             }
         }
+        for static_address in transaction.claimed_static_addresses() {
+            if let Some(claimer_id) = self.transaction_pool.get_claim_owner_id(&static_address) {
+                transactions_to_remove.insert(*claimer_id);
+            }
+        }
         transactions_to_remove.iter().try_for_each(|x| {
             self.remove_transaction(x, true, TxRemovalReason::DoubleSpend, format!(" favouring {}", transaction.id()).as_str())
         })

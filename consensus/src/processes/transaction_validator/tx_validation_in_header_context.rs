@@ -6,7 +6,7 @@ use super::{
     TransactionValidator,
     errors::{TxResult, TxRuleError},
 };
-use crate::constants::LOCK_TIME_THRESHOLD;
+use crate::constants::{LOCK_TIME_THRESHOLD, TX_VERSION_STATIC_ADDRESSES};
 use kaspa_consensus_core::tx::Transaction;
 
 pub(crate) enum LockTimeType {
@@ -35,11 +35,18 @@ impl TransactionValidator {
                 LockTimeType::DaaScore => LockTimeArg::DaaScore(ctx_daa_score),
                 LockTimeType::Time => LockTimeArg::MedianTime(ctx_block_time),
             },
+            ctx_daa_score,
         )
     }
 
-    pub(crate) fn validate_tx_in_header_context(&self, tx: &Transaction, lock_time_arg: LockTimeArg) -> TxResult<()> {
-        self.check_tx_is_finalized(tx, lock_time_arg)
+    pub(crate) fn validate_tx_in_header_context(
+        &self,
+        tx: &Transaction,
+        lock_time_arg: LockTimeArg,
+        block_daa_score: u64,
+    ) -> TxResult<()> {
+        self.check_tx_is_finalized(tx, lock_time_arg)?;
+        self.check_transaction_version(tx, block_daa_score)
     }
 
     pub(crate) fn get_lock_time_type(tx: &Transaction) -> LockTimeType {
@@ -76,6 +83,15 @@ impl TransactionValidator {
             if input.sequence != u64::MAX {
                 return Err(TxRuleError::NotFinalized(i));
             }
+        }
+
+        Ok(())
+    }
+
+    // TODO(post-static-addresses): Remove the contextual check and only leave the isolated one after the HF
+    pub(crate) fn check_transaction_version(&self, tx: &Transaction, block_daa_score: u64) -> TxResult<()> {
+        if tx.version >= TX_VERSION_STATIC_ADDRESSES && !self.static_addresses_activation.is_active(block_daa_score) {
+            return Err(TxRuleError::UnknownTxVersion(tx.version));
         }
 
         Ok(())

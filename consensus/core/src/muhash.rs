@@ -28,7 +28,8 @@ impl MuHashExtensions for MuHash {
                 block_daa_score,
                 tx.is_coinbase(),
                 output.covenant.map(|info| info.covenant_id),
-            );
+            )
+            .with_static_address(tx.is_static_address_output(i));
             self.add_utxo(&outpoint, &entry);
         }
     }
@@ -65,5 +66,40 @@ fn write_utxo(writer: &mut impl HasherBase, entry: &UtxoEntry, outpoint: &Transa
         .write_var_bytes(entry.script_public_key.script());
     if let Some(covenant_id) = entry.covenant_id {
         writer.update(covenant_id);
+        // A static address is followed by one more byte, which an ordinary covenant id is not
+        if entry.is_static_address {
+            writer.write_bool(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tx::ScriptPublicKey;
+    use kaspa_hashes::Hash;
+
+    /// The UTXO commitment tells an entry whose covenant id is a static address from one with an ordinary covenant id.
+    #[test]
+    fn test_static_address_is_committed() {
+        let outpoint = TransactionOutpoint::new(Hash::from_u64_word(1), 0);
+        let ordinary = UtxoEntry::new(10, ScriptPublicKey::default(), 5, false, Some(Hash::from_u64_word(2)));
+        let marked = ordinary.clone().with_static_address(true);
+        assert_ne!(MuHash::from_utxo(&outpoint, &ordinary).finalize(), MuHash::from_utxo(&outpoint, &marked).finalize());
+
+        // The mark is one byte after the covenant id
+        struct Bytes(Vec<u8>);
+        impl HasherBase for Bytes {
+            fn update<A: AsRef<[u8]>>(&mut self, data: A) -> &mut Self {
+                self.0.extend_from_slice(data.as_ref());
+                self
+            }
+        }
+        let written = |entry: &UtxoEntry| {
+            let mut bytes = Bytes(Vec::new());
+            write_utxo(&mut bytes, entry, &outpoint);
+            bytes.0
+        };
+        assert_eq!(written(&marked), [&written(&ordinary)[..], &[1u8][..]].concat());
     }
 }

@@ -8,6 +8,9 @@ use crate::common::{
 use kaspa_addresses::Address;
 use kaspa_alloc::init_allocator_with_default_settings;
 use kaspa_consensus::params::{Params, SIMNET_GENESIS, SIMNET_PARAMS};
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
+use kaspa_consensus_core::hashing::covenant_id::covenant_id;
+use kaspa_consensus_core::tx::CovenantBinding;
 use kaspa_consensus_core::{
     config::params::OverrideParams,
     constants::{TX_VERSION, TX_VERSION_TOCCATA},
@@ -1291,6 +1294,236 @@ async fn daemon_banned_ip_inbound_rejection_test() {
         "kaspad1 did not accept the inbound connection after the IP was unbanned",
     )
     .await;
+
+    rpc_client1.disconnect().await.unwrap();
+    rpc_client2.disconnect().await.unwrap();
+    kaspad1.shutdown();
+    kaspad2.shutdown();
+}
+
+/// Mines one block that pays to `pay_address`
+async fn mine_one(client: &GrpcClient, pay_address: &Address) {
+    let template = client.get_block_template(pay_address.clone(), vec![]).await.unwrap();
+    client.submit_block(template.block, false).await.unwrap();
+}
+
+/// Mines blocks that pay to `pay_address` until the node lists `outpoint` among the unspent outputs of that address,
+/// and returns the entry of the output
+async fn mine_until_unspent(client: &GrpcClient, pay_address: &Address, outpoint: TransactionOutpoint) -> UtxoEntry {
+    for _ in 0..20 {
+        mine_one(client, pay_address).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let utxos = client.get_utxos_by_addresses(vec![pay_address.clone()]).await.unwrap();
+        if let Some(utxo) = utxos.into_iter().find(|utxo| TransactionOutpoint::from(utxo.outpoint) == outpoint) {
+            return utxo.utxo_entry.into();
+        }
+    }
+    panic!("the node did not list the output as unspent in time");
+}
+
+/// Mines blocks that pay to `pay_address` until the node resolves `static_address` to `carrier`
+async fn mine_until_carried_by(
+    client: &GrpcClient,
+    pay_address: &Address,
+    static_address: Hash,
+    carrier: Option<TransactionOutpoint>,
+) {
+    for _ in 0..20 {
+        mine_one(client, pay_address).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let resolved = client.resolve_static_address(static_address).await.unwrap();
+        if resolved.map(|entry| TransactionOutpoint::from(entry.outpoint)) == carrier {
+            return;
+        }
+    }
+    panic!("the node did not resolve the static address as expected in time");
+}
+
+/// A static address on two nodes, through their RPC:
+///
+/// 1. The mempool of a node refuses a spend of the unconfirmed output that claims the address into two successors,
+///    and accepts the spend into one
+/// 2. The node resolves the address, lists the output that carries it with its mark, and refuses a second claim
+/// 3. A node that syncs from a pruning point above the address resolves it and refuses the second claim. It accepts
+///    the spend that ends the address, and after that the claim
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn daemon_static_address_sync_test() {
+    init_allocator_with_default_settings();
+    kaspa_core::log::try_init_logger("INFO");
+
+    // Depths of a few hundred blocks, so that the pruning point moves within the test
+    let override_params_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/params/seqcommit_sync_test_params.json");
+    let params = load_override_params(&override_params_path);
+
+    let args = Args {
+        simnet: true,
+        unsafe_rpc: true,
+        enable_unsynced_mining: true,
+        disable_upnp: true,
+        utxoindex: true,
+        override_params_file: Some(override_params_path.to_string_lossy().to_string()),
+        ..Default::default()
+    };
+    let total_fd_limit = 10;
+    let mut kaspad1 = Daemon::new_random_with_args(args.clone(), total_fd_limit);
+    let rpc_client1 = kaspad1.start().await;
+
+    let (miner_sk, miner_pk) = secp256k1::generate_keypair(&mut thread_rng());
+    let miner_address =
+        Address::new(kaspad1.network.into(), kaspa_addresses::Version::PubKey, &miner_pk.x_only_public_key().0.serialize());
+    let miner_schnorr_key = secp256k1::Keypair::from_secret_key(secp256k1::SECP256K1, &miner_sk);
+    let miner_spk = pay_to_address_script(&miner_address);
+
+    // Well above the relay fee of every transaction below
+    const FEE: u64 = 1_000_000;
+    let output = |value: u64, covenant: Option<CovenantBinding>| TransactionOutput::with_covenant(value, miner_spk.clone(), covenant);
+    // Builds a version 2 transaction that spends `utxos` into `outputs`, signed with the miner's key
+    let build = |utxos: &[(TransactionOutpoint, UtxoEntry)], outputs: Vec<TransactionOutput>| {
+        let inputs = utxos.iter().map(|(outpoint, _)| TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 0)).collect();
+        let unsigned_tx = Transaction::new(TX_VERSION_STATIC_ADDRESSES, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+        let entries = utxos.iter().map(|(_, entry)| entry.clone()).collect();
+        sign(MutableTransaction::with_entries(unsigned_tx, entries), miner_schnorr_key).tx
+    };
+    // Returns an output of `tx` with the parts of its entry that a signature covers
+    let utxo_of = |tx: &Transaction, index: usize| {
+        let spent = &tx.outputs[index];
+        let covenant_id = spent.covenant.map(|binding| binding.covenant_id);
+        (
+            TransactionOutpoint::new(tx.id(), index as u32),
+            UtxoEntry::new(spent.value, spent.script_public_key.clone(), 0, false, covenant_id),
+        )
+    };
+
+    // Coinbase outputs fund the transactions
+    let coinbase_maturity = params.coinbase_maturity();
+    let initial_blocks = 3 * coinbase_maturity;
+    for _ in 0..initial_blocks {
+        mine_one(&rpc_client1, &miner_address).await;
+    }
+    let mined_check = rpc_client1.clone();
+    wait_for(
+        50,
+        40,
+        move || {
+            let client = mined_check.clone();
+            Box::pin(async move { client.get_server_info().await.unwrap().virtual_daa_score >= initial_blocks })
+        },
+        "the node did not reach the initial DAA score",
+    )
+    .await;
+    let (funding_outpoint, funding_entry) =
+        fetch_spendable_utxos(&rpc_client1, miner_address.clone(), coinbase_maturity).await.remove(0);
+
+    // A covenant grants the address
+    let parent_value = funding_entry.amount - FEE;
+    let genesis_output = output(parent_value, None);
+    let parent_covenant_id = covenant_id(funding_outpoint, [(0, &genesis_output)].into_iter());
+    let continued_parent = CovenantBinding::new(0, parent_covenant_id);
+    let parent_tx = build(&[(funding_outpoint, funding_entry)], vec![output(parent_value, Some(continued_parent))]);
+    rpc_client1.submit_transaction((&parent_tx).into(), false).await.unwrap();
+    let parent_outpoint = TransactionOutpoint::new(parent_tx.id(), 0);
+    let parent_entry = mine_until_unspent(&rpc_client1, &miner_address, parent_outpoint).await;
+    assert_eq!(parent_entry.covenant_id, Some(parent_covenant_id));
+    assert!(!parent_entry.is_static_address);
+
+    // 1. The claim waits in the mempool, which holds a spend of the claiming output to the rule of the address
+    let claim = CovenantBinding::claim(0, parent_covenant_id, Hash::from_bytes([7; 32]));
+    let static_address = claim.covenant_id;
+    let half = (parent_value - FEE) / 2;
+    let quarter = (half - FEE) / 2;
+    let claim_tx = build(&[(parent_outpoint, parent_entry)], vec![output(half, Some(continued_parent)), output(half, Some(claim))]);
+    assert!(rpc_client1.resolve_static_address(static_address).await.unwrap().is_none());
+    rpc_client1.submit_transaction((&claim_tx).into(), false).await.unwrap();
+
+    let successor = Some(CovenantBinding::new(0, static_address));
+    let claimed = [utxo_of(&claim_tx, 1)];
+    let split_tx = build(&claimed, vec![output(quarter, successor), output(quarter, successor)]);
+    let rejection = rpc_client1.submit_transaction((&split_tx).into(), false).await.unwrap_err();
+    assert!(rejection.to_string().contains("outputs continue the static address"), "{rejection}");
+    let pass_tx = build(&claimed, vec![output(half - FEE, successor)]);
+    rpc_client1.submit_transaction((&pass_tx).into(), false).await.unwrap();
+
+    // 2. Both transactions are mined
+    let carrier_outpoint = TransactionOutpoint::new(pass_tx.id(), 0);
+    let carrier_entry = mine_until_unspent(&rpc_client1, &miner_address, carrier_outpoint).await;
+    assert_eq!(carrier_entry.covenant_id, Some(static_address));
+    assert!(carrier_entry.is_static_address);
+    let resolved = rpc_client1.resolve_static_address(static_address).await.unwrap().expect("the address is carried");
+    assert_eq!(TransactionOutpoint::from(resolved.outpoint), carrier_outpoint);
+    assert_eq!(UtxoEntry::from(resolved.utxo_entry), carrier_entry);
+    assert_eq!(resolved.address, Some(miner_address.clone()));
+
+    let second_claim_tx = build(&[utxo_of(&claim_tx, 0)], vec![output(quarter, Some(continued_parent)), output(quarter, Some(claim))]);
+    let rejection = rpc_client1.submit_transaction((&second_claim_tx).into(), false).await.unwrap_err();
+    assert!(rejection.to_string().contains("already carries the claimed static address"), "{rejection}");
+
+    // 3. The node mines until its pruning point is above the address, and a second node syncs from it
+    let carried_daa_score = rpc_client1.get_server_info().await.unwrap().virtual_daa_score;
+    let mut pruning_point_daa_score = 0;
+    for _ in 0..2 * params.pruning_depth() + params.finality_depth() {
+        mine_one(&rpc_client1, &miner_address).await;
+        let pruning_point = rpc_client1.get_block_dag_info().await.unwrap().pruning_point_hash;
+        if pruning_point != SIMNET_GENESIS.hash {
+            pruning_point_daa_score = rpc_client1.get_block(pruning_point, false).await.unwrap().header.daa_score;
+            if pruning_point_daa_score > carried_daa_score {
+                break;
+            }
+        }
+    }
+    assert!(pruning_point_daa_score > carried_daa_score, "the pruning point did not advance above the address in time");
+
+    let mut kaspad2 = Daemon::new_random_with_args(args, total_fd_limit);
+    let rpc_client2 = kaspad2.start().await;
+    rpc_client2.add_peer(format!("127.0.0.1:{}", kaspad1.p2p_port).try_into().unwrap(), true).await.unwrap();
+    let check_client = rpc_client2.clone();
+    wait_for(
+        50,
+        40,
+        move || {
+            let client = check_client.clone();
+            Box::pin(async move { client.get_connected_peer_info().await.unwrap().peer_info.len() == 1 })
+        },
+        "the nodes did not connect to each other",
+    )
+    .await;
+    let sync_check = rpc_client2.clone();
+    let target_daa_score = rpc_client1.get_server_info().await.unwrap().virtual_daa_score;
+    wait_for(
+        100,
+        600,
+        move || {
+            let client = sync_check.clone();
+            Box::pin(async move { client.get_server_info().await.unwrap().virtual_daa_score >= target_daa_score })
+        },
+        "the second node did not complete IBD",
+    )
+    .await;
+
+    // The pruning point of the second node is not genesis, and the node processed the bodies of fewer blocks than the
+    // first node, which mined every block: it did not replay the blocks since genesis
+    let synced_pruning_point = rpc_client2.get_block_dag_info().await.unwrap().pruning_point_hash;
+    assert_ne!(synced_pruning_point, SIMNET_GENESIS.hash, "the second node did not sync from the pruning point");
+    let mined = rpc_client1.get_metrics(false, false, false, true, false, false).await.unwrap().consensus_metrics.unwrap();
+    let synced = rpc_client2.get_metrics(false, false, false, true, false, false).await.unwrap().consensus_metrics.unwrap();
+    assert!(
+        synced.node_bodies_processed_count < mined.node_bodies_processed_count,
+        "the second node processed the body of every block ({} of {})",
+        synced.node_bodies_processed_count,
+        mined.node_bodies_processed_count
+    );
+
+    let resolved = rpc_client2.resolve_static_address(static_address).await.unwrap().expect("the address is carried");
+    assert_eq!(TransactionOutpoint::from(resolved.outpoint), carrier_outpoint);
+    assert_eq!(UtxoEntry::from(resolved.utxo_entry), carrier_entry);
+    let rejection = rpc_client2.submit_transaction((&second_claim_tx).into(), false).await.unwrap_err();
+    assert!(rejection.to_string().contains("already carries the claimed static address"), "{rejection}");
+
+    let end_tx = build(&[(carrier_outpoint, carrier_entry)], vec![output(half - 2 * FEE, None)]);
+    rpc_client2.submit_transaction((&end_tx).into(), false).await.unwrap();
+    mine_until_carried_by(&rpc_client2, &miner_address, static_address, None).await;
+    rpc_client2.submit_transaction((&second_claim_tx).into(), false).await.unwrap();
+    let reclaimed_outpoint = TransactionOutpoint::new(second_claim_tx.id(), 1);
+    mine_until_carried_by(&rpc_client2, &miner_address, static_address, Some(reclaimed_outpoint)).await;
 
     rpc_client1.disconnect().await.unwrap();
     rpc_client2.disconnect().await.unwrap();

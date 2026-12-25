@@ -55,6 +55,9 @@ pub struct TransactionOutpoint {
     pub index: TransactionIndexType,
 }
 
+#[cfg(feature = "mem_size")]
+impl MemSizeEstimator for TransactionOutpoint {}
+
 impl TransactionOutpoint {
     pub const EMPTY: Self = Self { transaction_id: ZERO_HASH, index: 0 };
     pub const MAX: Self = Self { transaction_id: kaspa_hashes::MAX_HASH, index: u32::MAX };
@@ -178,6 +181,7 @@ impl core::fmt::Debug for TransactionInput {
 pub struct TransactionOutput {
     pub value: u64,
     pub script_public_key: ScriptPublicKey,
+    #[borsh(serialize_with = "serialize_output_covenant", deserialize_with = "deserialize_output_covenant")]
     pub covenant: Option<CovenantBinding>,
 }
 
@@ -191,6 +195,36 @@ impl TransactionOutput {
     }
 }
 
+/// Writes the covenant binding of an output in Borsh: `0` for none, `1` and the binding for one without an address
+/// key, `2` and the binding with its key for a claim. The first two are the bytes of an `Option` of a binding that
+/// has no address key, so only a claim departs from that layout.
+fn serialize_output_covenant<W: borsh::io::Write>(covenant: &Option<CovenantBinding>, writer: &mut W) -> borsh::io::Result<()> {
+    let Some(binding) = covenant else { return BorshSerialize::serialize(&0u8, writer) };
+    let tag: u8 = if binding.is_claim() { 2 } else { 1 };
+    BorshSerialize::serialize(&tag, writer)?;
+    BorshSerialize::serialize(&binding.authorizing_input, writer)?;
+    BorshSerialize::serialize(&binding.covenant_id, writer)?;
+    if let Some(address_key) = binding.address_key {
+        BorshSerialize::serialize(&address_key, writer)?;
+    }
+    Ok(())
+}
+
+/// Reads the covenant binding of an output as [`serialize_output_covenant`] writes it.
+fn deserialize_output_covenant<R: borsh::io::Read>(reader: &mut R) -> borsh::io::Result<Option<CovenantBinding>> {
+    let tag: u8 = BorshDeserialize::deserialize_reader(reader)?;
+    if tag == 0 {
+        return Ok(None);
+    }
+    if tag > 2 {
+        return Err(borsh::io::Error::new(borsh::io::ErrorKind::InvalidData, "invalid tag of a covenant binding"));
+    }
+    let authorizing_input = BorshDeserialize::deserialize_reader(reader)?;
+    let covenant_id = BorshDeserialize::deserialize_reader(reader)?;
+    let address_key = if tag == 2 { Some(BorshDeserialize::deserialize_reader(reader)?) } else { None };
+    Ok(Some(CovenantBinding { authorizing_input, covenant_id, address_key }))
+}
+
 /// Binds a transaction output to the covenant and input authorizing its creation.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize, Copy)]
 #[serde(rename_all = "camelCase")]
@@ -201,12 +235,37 @@ pub struct CovenantBinding {
     /// Genesis covenant ids are computed by
     /// [`covenant_id()`](fn@crate::hashing::covenant_id::covenant_id).
     pub covenant_id: Hash,
+    /// Key under which the output claims a static address from the covenant
+    /// of its authorizing input.
+    ///
+    /// The claimed address is computed by
+    /// [`static_address()`](fn@crate::hashing::covenant_id::static_address)
+    /// and is carried by at most one unspent output at a time.
+    #[serde(default)]
+    pub address_key: Option<Hash>,
 }
 
 // #[wasm_bindgen]
 impl CovenantBinding {
     pub fn new(authorizing_input: u16, covenant_id: Hash) -> Self {
-        Self { authorizing_input, covenant_id }
+        Self { authorizing_input, covenant_id, address_key: None }
+    }
+
+    /// Binds an output that claims the static address `parent_covenant_id` grants under `address_key`.
+    pub fn claim(authorizing_input: u16, parent_covenant_id: Hash, address_key: Hash) -> Self {
+        let covenant_id = crate::hashing::covenant_id::static_address(parent_covenant_id, address_key);
+        Self { authorizing_input, covenant_id, address_key: Some(address_key) }
+    }
+
+    /// Returns whether the output claims its covenant id as a static address.
+    pub fn is_claim(&self) -> bool {
+        self.address_key.is_some()
+    }
+
+    /// Returns whether the covenant id of the output is a static address: the output claims it, or continues one
+    /// that `authorizing_entry`, the entry its authorizing input spends, carries.
+    pub fn is_static_address(&self, authorizing_entry: Option<&UtxoEntry>) -> bool {
+        self.is_claim() || authorizing_entry.is_some_and(|entry| entry.static_address() == Some(self.covenant_id))
     }
 }
 
@@ -442,6 +501,11 @@ impl Transaction {
 }
 
 impl Transaction {
+    /// Returns the static addresses the transaction claims.
+    pub fn claimed_static_addresses(&self) -> impl Iterator<Item = Hash> + '_ {
+        self.outputs.iter().filter_map(|output| output.covenant.filter(CovenantBinding::is_claim).map(|binding| binding.covenant_id))
+    }
+
     /// Determines whether or not a transaction is a coinbase transaction. A coinbase
     /// transaction is a special transaction created by miners that distributes fees and block subsidy
     /// to the previous blocks' miners, and specifies the script_pub_key that will be used to pay the current
@@ -545,6 +609,15 @@ pub trait VerifiableTransaction {
     }
 
     fn utxo(&self, index: usize) -> Option<&UtxoEntry>;
+
+    /// Returns whether the covenant id of the output at `index` is a static address: the output claims it, or
+    /// continues one that its authorizing input carries.
+    fn is_static_address_output(&self, index: usize) -> bool {
+        self.outputs()
+            .get(index)
+            .and_then(|output| output.covenant)
+            .is_some_and(|binding| binding.is_static_address(self.utxo(binding.authorizing_input as usize)))
+    }
 
     fn payload_digest(&self) -> Hash {
         self.tx().payload_digest()
@@ -813,6 +886,7 @@ pub enum TransactionQueryResult {
 
 #[cfg(test)]
 mod tests {
+    use crate::constants::TX_VERSION_STATIC_ADDRESSES;
     use crate::errors::tx::PopulateGenesisCovenantsError;
     use crate::hashing;
     use crate::subnets::SUBNETWORK_ID_NATIVE;
@@ -1132,6 +1206,39 @@ version = 1
         assert!(matches!(result, Ok(_empty)));
     }
 
+    /// The Borsh form of an output without a claim is that of an `Option` of a binding which has no address key,
+    /// and a transaction stored in that layout decodes. A claim is told apart by the tag of its binding.
+    #[test]
+    fn test_output_borsh_layout() {
+        let script_public_key = ScriptPublicKey::new(0, smallvec![0x51]);
+        let [covenant_id, address_key] = [1u8, 2].map(|byte| Hash::from_bytes([byte; 32]));
+        // The layout without an address key: the fields in their order, the binding as the `Option` of its two fields
+        let keyless = |binding: Option<(u16, Hash)>| borsh::to_vec(&(7u64, &script_public_key, binding)).unwrap();
+
+        let plain = TransactionOutput::new(7, script_public_key.clone());
+        assert_eq!(borsh::to_vec(&plain).unwrap(), keyless(None));
+        let bound = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(CovenantBinding::new(3, covenant_id)));
+        assert_eq!(borsh::to_vec(&bound).unwrap(), keyless(Some((3, covenant_id))));
+
+        // A claim has the tag `2` in place of `1` and ends with its address key
+        let binding = CovenantBinding { authorizing_input: 3, covenant_id, address_key: Some(address_key) };
+        let claim = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(binding));
+        let mut expected = keyless(Some((3, covenant_id)));
+        let tag = expected.len() - borsh::to_vec(&(3u16, covenant_id)).unwrap().len() - 1;
+        assert_eq!(expected[tag], 1);
+        expected[tag] = 2;
+        expected.extend(borsh::to_vec(&address_key).unwrap());
+        assert_eq!(borsh::to_vec(&claim).unwrap(), expected);
+
+        for output in [plain, bound, claim] {
+            let bytes = borsh::to_vec(&output).unwrap();
+            assert_eq!(TransactionOutput::try_from_slice(&bytes).unwrap(), output);
+        }
+
+        expected[tag] = 3;
+        assert!(TransactionOutput::try_from_slice(&expected).is_err());
+    }
+
     #[test]
     fn test_spk_borsh() {
         // Tests for ScriptPublicKey Borsh ser/deser since we manually implemented them
@@ -1220,6 +1327,41 @@ version = 1
             let err = tx.populate_genesis_covenants(&groups).unwrap_err();
             assert_eq!(err, expected_err);
         }
+    }
+
+    /// The entry of an output is marked if the output claims a static address or continues one.
+    #[test]
+    fn test_static_address_outputs() {
+        let [carried, parent, key] = [1, 2, 3].map(Hash::from_u64_word);
+        let claimed = hashing::covenant_id::static_address(parent, key);
+        let spk = ScriptPublicKey::default();
+        let tx = Transaction::new(
+            TX_VERSION_STATIC_ADDRESSES,
+            vec![
+                TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 0), vec![], 0, 0),
+                TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 1), vec![], 0, 0),
+            ],
+            vec![
+                TransactionOutput::with_covenant(1, spk.clone(), Some(CovenantBinding::new(0, carried))),
+                TransactionOutput::with_covenant(2, spk.clone(), Some(CovenantBinding::claim(1, parent, key))),
+                TransactionOutput::with_covenant(3, spk.clone(), Some(CovenantBinding::new(1, parent))),
+                TransactionOutput::new(4, spk.clone()),
+            ],
+            0,
+            SUBNETWORK_ID_NATIVE,
+            0,
+            vec![],
+        );
+        let entries = vec![
+            UtxoEntry::new(10, spk.clone(), 5, false, Some(carried)).with_static_address(true),
+            UtxoEntry::new(10, spk.clone(), 5, false, Some(parent)),
+        ];
+        let tx = PopulatedTransaction::new(&tx, entries);
+
+        // The output that continues the carried address, the claim, the output that continues the ordinary
+        // covenant id, the output without a binding, and an index past the outputs
+        assert_eq!(tx.outputs()[1].covenant.unwrap().covenant_id, claimed);
+        assert_eq!([0, 1, 2, 3, 4].map(|index| tx.is_static_address_output(index)), [true, true, false, false, false]);
     }
 
     #[test]

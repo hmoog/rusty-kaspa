@@ -49,6 +49,9 @@ pub enum DatabaseStorePrefixes {
     // Stores a succinct pruning proof descriptor
     PruningProofDescriptor = 33,
 
+    // Index of the virtual UTXO set by static address: the outpoint of the output that carries each address
+    VirtualUtxosetStaticAddresses = 34,
+
     // ---- Ghostdag Proof
     TempGhostdag = 40,
     TempGhostdagCompact = 41,

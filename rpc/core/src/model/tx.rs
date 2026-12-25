@@ -28,6 +28,8 @@ pub struct RpcUtxoEntry {
     pub block_daa_score: u64,
     pub is_coinbase: bool,
     pub covenant_id: Option<RpcHash>,
+    #[serde(default)]
+    pub is_static_address: bool,
 }
 
 impl RpcUtxoEntry {
@@ -38,7 +40,14 @@ impl RpcUtxoEntry {
         is_coinbase: bool,
         covenant_id: Option<RpcHash>,
     ) -> Self {
-        Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id }
+        Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address: false }
+    }
+
+    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id. An entry
+    /// without a covenant id is not marked.
+    pub fn with_static_address(mut self, is_static_address: bool) -> Self {
+        self.is_static_address = is_static_address && self.covenant_id.is_some();
+        self
     }
 }
 
@@ -50,6 +59,7 @@ impl From<UtxoEntry> for RpcUtxoEntry {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
+            is_static_address: entry.is_static_address,
         }
     }
 }
@@ -62,18 +72,20 @@ impl From<RpcUtxoEntry> for UtxoEntry {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
+            is_static_address: entry.is_static_address,
         }
     }
 }
 
 impl Serializer for RpcUtxoEntry {
     fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        store!(u8, &2, writer)?;
+        store!(u8, &3, writer)?;
         store!(u64, &self.amount, writer)?;
         store!(ScriptPublicKey, &self.script_public_key, writer)?;
         store!(u64, &self.block_daa_score, writer)?;
         store!(bool, &self.is_coinbase, writer)?;
         store!(Option<RpcHash>, &self.covenant_id, writer)?;
+        store!(bool, &self.is_static_address, writer)?;
 
         Ok(())
     }
@@ -87,8 +99,9 @@ impl Deserializer for RpcUtxoEntry {
         let block_daa_score = load!(u64, reader)?;
         let is_coinbase = load!(bool, reader)?;
         let covenant_id = if version > 1 { load!(Option<RpcHash>, reader)? } else { None };
+        let is_static_address = if version > 2 { load!(bool, reader)? } else { false };
 
-        Ok(Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id })
+        Ok(Self { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address })
     }
 }
 
@@ -294,7 +307,7 @@ pub struct RpcCovenantBinding(pub CovenantBinding);
 
 impl RpcCovenantBinding {
     pub fn new(authorizing_input: u16, covenant_id: Hash) -> Self {
-        Self(CovenantBinding { authorizing_input, covenant_id })
+        Self(CovenantBinding { authorizing_input, covenant_id, address_key: None })
     }
 }
 
@@ -318,19 +331,21 @@ impl From<kaspa_consensus_client::CovenantBinding> for RpcCovenantBinding {
 
 impl Serializer for RpcCovenantBinding {
     fn serialize<W: Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        store!(u8, &1, writer)?;
+        store!(u8, &2, writer)?;
         store!(u16, &self.0.authorizing_input, writer)?;
         store!(Hash, &self.0.covenant_id, writer)?;
+        store!(Option<Hash>, &self.0.address_key, writer)?;
         Ok(())
     }
 }
 
 impl Deserializer for RpcCovenantBinding {
     fn deserialize<R: Read>(reader: &mut R) -> std::io::Result<Self> {
-        let _version = load!(u8, reader)?;
+        let version = load!(u8, reader)?;
         let authorizing_input = load!(u16, reader)?;
         let covenant_id = load!(Hash, reader)?;
-        Ok(Self(CovenantBinding { authorizing_input, covenant_id }))
+        let address_key = if version > 1 { load!(Option<Hash>, reader)? } else { None };
+        Ok(Self(CovenantBinding { authorizing_input, covenant_id, address_key }))
     }
 }
 

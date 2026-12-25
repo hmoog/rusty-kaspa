@@ -150,6 +150,8 @@ pub enum RpcApiOps {
     GetUtxosByCovenantIds = 155,
     /// Get fully populated transactions by accepting block hash or DAA score.
     GetTransactionsByAcceptingBlock = 156,
+    /// Get the unspent output that carries a static address.
+    ResolveStaticAddress = 157,
 }
 
 impl RpcApiOps {

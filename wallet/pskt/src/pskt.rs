@@ -15,7 +15,7 @@ pub use crate::input::{Input, InputBuilder};
 pub use crate::output::{Output, OutputBuilder};
 pub use crate::role::{Combiner, Constructor, Creator, Extractor, Finalizer, Signer, Updater};
 use kaspa_consensus_core::config::params::Params;
-use kaspa_consensus_core::constants::TX_VERSION_TOCCATA;
+use kaspa_consensus_core::constants::{TX_VERSION_STATIC_ADDRESSES, TX_VERSION_TOCCATA};
 use kaspa_consensus_core::mass::{Gram, MassCalculator, NonContextualMasses};
 use kaspa_consensus_core::{
     hashing::sighash_type::SigHashType,
@@ -251,6 +251,11 @@ impl PSKT<Constructor> {
         {
             return Err(Error::Covenant);
         }
+        if output.covenant.is_some_and(|covenant| covenant.is_claim())
+            && self.inner_pskt.global.tx_version < TX_VERSION_STATIC_ADDRESSES
+        {
+            return Err(Error::Covenant);
+        }
         self.inner_pskt.outputs.push(output);
         self.inner_pskt.global.output_count += 1;
         Ok(self)
@@ -401,6 +406,11 @@ impl<R> std::ops::Add<PSKT<R>> for PSKT<Combiner> {
         {
             return Err(CombineError::Covenant);
         }
+        if self.outputs.iter().any(|output| output.covenant.is_some_and(|covenant| covenant.is_claim()))
+            && self.global.tx_version < TX_VERSION_STATIC_ADDRESSES
+        {
+            return Err(CombineError::Covenant);
+        }
         Ok(self)
     }
 }
@@ -542,10 +552,34 @@ pub struct TxNotFinalized {}
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use kaspa_consensus_core::tx::CovenantBinding;
 
     // #[test]
     // fn it_works() {
     //     let result = add(2, 2);
     //     assert_eq!(result, 4);
     // }
+
+    /// An output that claims a static address is refused below transaction version 2, when it is added and when two
+    /// PSKTs are combined. An output that continues a covenant is not.
+    #[test]
+    fn claim_output_needs_tx_version_2_test() {
+        let claim = CovenantBinding::claim(0, Hash::from_bytes([1; 32]), Hash::from_bytes([2; 32]));
+        let successor = CovenantBinding::new(0, claim.covenant_id);
+        let output = |covenant: CovenantBinding| OutputBuilder::default().amount(1).covenant(Some(covenant)).build().unwrap();
+        let constructor =
+            |tx_version: u16| PSKT::<Creator>::default().set_version(Version::Two).constructor().set_tx_version(tx_version);
+
+        // Adding the output
+        assert!(matches!(constructor(TX_VERSION_TOCCATA).output(output(claim)), Err(Error::Covenant)));
+        let with_successor = constructor(TX_VERSION_TOCCATA).output(output(successor)).unwrap();
+        let with_claim = constructor(TX_VERSION_STATIC_ADDRESSES).output(output(claim)).unwrap();
+
+        // Combining two PSKTs
+        assert!((with_successor.clone().combiner() + with_successor).is_ok());
+        assert!((with_claim.clone().combiner() + with_claim.clone()).is_ok());
+        let below_version_2 = with_claim.set_tx_version(TX_VERSION_TOCCATA);
+        assert!(matches!(below_version_2.clone().combiner() + below_version_2, Err(CombineError::Covenant)));
+    }
 }
