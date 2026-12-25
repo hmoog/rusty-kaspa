@@ -2980,6 +2980,22 @@ async fn peer_chosen_non_pruning_point_cannot_become_virtual_utxo_anchor() {
     consensus.shutdown(workers);
 }
 
+/// Builds a transaction that spends the outpoints into the outputs and validates it against the virtual UTXO set,
+/// which also populates its storage mass. Returns it with the result of the validation.
+fn build_and_validate(
+    consensus: &TestConsensus,
+    version: u16,
+    outpoints: Vec<TransactionOutpoint>,
+    outputs: Vec<TransactionOutput>,
+    compute_budget: u16,
+) -> (Transaction, Result<(), TxRuleError>) {
+    let inputs =
+        outpoints.into_iter().map(|outpoint| TransactionInput::new_with_compute_budget(outpoint, vec![], 0, compute_budget)).collect();
+    let mut tx = MutableTransaction::from_tx(Transaction::new(version, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]));
+    let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
+    (tx.tx.unwrap_or_clone(), result)
+}
+
 /// Starts a consensus whose genesis UTXO set holds the given entries and in which static addresses activate as
 /// given. Returns it with the handles of its processors and the hash of its genesis.
 fn init_static_address_consensus(
@@ -3036,14 +3052,7 @@ async fn static_address_test() {
         .map(|i| {
             (
                 TransactionOutpoint::new(i.into(), 0),
-                UtxoEntry {
-                    amount: 100 * SOMPI_PER_KASPA,
-                    script_public_key: op_true_spk.clone(),
-                    block_daa_score: 0,
-                    is_coinbase: false,
-                    covenant_id: Some(parent_covenant_id),
-                    is_static_address: false,
-                },
+                UtxoEntry::new(100 * SOMPI_PER_KASPA, op_true_spk.clone(), 0, false, Some(parent_covenant_id)),
             )
         })
         .collect();
@@ -3058,21 +3067,9 @@ async fn static_address_test() {
     let fee = 5000;
     let bound = |value: u64, covenant: CovenantBinding| TransactionOutput::with_covenant(value, op_true_spk.clone(), Some(covenant));
 
-    // Builds a transaction that spends one output and validates it against the virtual UTXO set, which also
-    // populates its storage mass
+    // Builds a transaction that spends one output and validates it against the virtual UTXO set
     let build = |version: u16, outpoint: TransactionOutpoint, outputs: Vec<TransactionOutput>| {
-        let tx = Transaction::new(
-            version,
-            vec![TransactionInput::new_with_compute_budget(outpoint, vec![], 0, 0)],
-            outputs,
-            0,
-            SUBNETWORK_ID_NATIVE,
-            0,
-            vec![],
-        );
-        let mut tx = MutableTransaction::from_tx(tx);
-        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
-        (tx.tx.unwrap_or_clone(), result)
+        build_and_validate(&consensus, version, vec![outpoint], outputs, 0)
     };
     let claim = |parent_output: usize| {
         build(
@@ -3220,18 +3217,8 @@ async fn static_address_activation_test() {
     // Builds a version 2 transaction that claims a static address and validates it against the virtual UTXO set
     let claim = || {
         let binding = CovenantBinding::claim(0, parent_covenant_id, Hash::from_bytes([0x5a; 32]));
-        let tx = Transaction::new(
-            TX_VERSION_STATIC_ADDRESSES,
-            vec![TransactionInput::new_with_compute_budget(parent_outpoint, vec![], 0, 0)],
-            vec![TransactionOutput::with_covenant(amount - 5000, op_true_spk.clone(), Some(binding))],
-            0,
-            SUBNETWORK_ID_NATIVE,
-            0,
-            vec![],
-        );
-        let mut tx = MutableTransaction::from_tx(tx);
-        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
-        (tx.tx.unwrap_or_clone(), result)
+        let output = TransactionOutput::with_covenant(amount - 5000, op_true_spk.clone(), Some(binding));
+        build_and_validate(&consensus, TX_VERSION_STATIC_ADDRESSES, vec![parent_outpoint], vec![output], 0)
     };
 
     // A chain of empty blocks, after which the next block is the last one below the activation DAA score. The
@@ -3293,18 +3280,9 @@ async fn static_address_reorg_test() {
     // while the output is unspent, which populates their storage mass.
     let fee = 5000;
     let build = |output: TransactionOutput| {
-        let tx = Transaction::new(
-            TX_VERSION_STATIC_ADDRESSES,
-            vec![TransactionInput::new_with_compute_budget(parent_outpoint, vec![], 0, 0)],
-            vec![output],
-            0,
-            SUBNETWORK_ID_NATIVE,
-            0,
-            vec![],
-        );
-        let mut tx = MutableTransaction::from_tx(tx);
-        consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default()).unwrap();
-        tx.tx.unwrap_or_clone()
+        let (tx, result) = build_and_validate(&consensus, TX_VERSION_STATIC_ADDRESSES, vec![parent_outpoint], vec![output], 0);
+        result.unwrap();
+        tx
     };
     let claim_tx = build(TransactionOutput::with_covenant(
         amount - fee,
@@ -3370,14 +3348,9 @@ async fn static_address_spend_test() {
     let bound = |value: u64, covenant: CovenantBinding| TransactionOutput::with_covenant(value, op_true_spk.clone(), Some(covenant));
     let plain = |value: u64| TransactionOutput::new(value, op_true_spk.clone());
 
-    // Builds a version 2 transaction and validates it against the virtual UTXO set, which also populates its
-    // storage mass
+    // Builds a version 2 transaction and validates it against the virtual UTXO set
     let build = |outpoints: Vec<TransactionOutpoint>, outputs: Vec<TransactionOutput>| {
-        let inputs = outpoints.into_iter().map(|outpoint| TransactionInput::new_with_compute_budget(outpoint, vec![], 0, 0)).collect();
-        let tx = Transaction::new(TX_VERSION_STATIC_ADDRESSES, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
-        let mut tx = MutableTransaction::from_tx(tx);
-        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
-        (tx.tx.unwrap_or_clone(), result)
+        build_and_validate(&consensus, TX_VERSION_STATIC_ADDRESSES, outpoints, outputs, 0)
     };
     let holder = |address: Hash| consensus.resolve_static_address(address).map(|(outpoint, _)| outpoint);
     let is_unspent = |outpoint: TransactionOutpoint| {
@@ -3479,14 +3452,11 @@ async fn static_address_mergeset_test() {
     let bound = |value: u64, covenant: CovenantBinding| TransactionOutput::with_covenant(value, op_true_spk.clone(), Some(covenant));
     let claim_binding = CovenantBinding::claim(0, parent_covenant_id, address_key);
 
-    // Builds a version 2 transaction and validates it against the virtual UTXO set, which also populates its
-    // storage mass
+    // Builds a version 2 transaction that is valid against the virtual UTXO set
     let build = |outpoints: Vec<TransactionOutpoint>, outputs: Vec<TransactionOutput>| {
-        let inputs = outpoints.into_iter().map(|outpoint| TransactionInput::new_with_compute_budget(outpoint, vec![], 0, 0)).collect();
-        let tx = Transaction::new(TX_VERSION_STATIC_ADDRESSES, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
-        let mut tx = MutableTransaction::from_tx(tx);
-        consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default()).unwrap();
-        tx.tx.unwrap_or_clone()
+        let (tx, result) = build_and_validate(&consensus, TX_VERSION_STATIC_ADDRESSES, outpoints, outputs, 0);
+        result.unwrap();
+        tx
     };
     let holder = || consensus.resolve_static_address(address).map(|(outpoint, _)| outpoint);
     let is_unspent = |outpoint: TransactionOutpoint| {
@@ -3658,35 +3628,14 @@ async fn static_address_parent_script_test() {
 
     let initial_utxo_collection = [(
         TransactionOutpoint::new(1.into(), 0),
-        UtxoEntry {
-            amount: 100 * SOMPI_PER_KASPA,
-            script_public_key: ScriptPublicKey::from_vec(0, parent_script),
-            block_daa_score: 0,
-            is_coinbase: false,
-            covenant_id: Some(parent_covenant_id),
-            is_static_address: false,
-        },
+        UtxoEntry::new(100 * SOMPI_PER_KASPA, ScriptPublicKey::from_vec(0, parent_script), 0, false, Some(parent_covenant_id)),
     )];
 
     let (consensus, wait_handles, genesis) = init_static_address_consensus(&initial_utxo_collection, ForkActivation::always());
 
-    // Builds a transaction that spends the parent output and validates it against the virtual UTXO set, which also
-    // populates its storage mass
+    // Builds a transaction that spends the parent output and validates it against the virtual UTXO set
     let (outpoint, entry) = &initial_utxo_collection[0];
-    let spend = |version: u16, outputs: Vec<TransactionOutput>| {
-        let tx = Transaction::new(
-            version,
-            vec![TransactionInput::new_with_compute_budget(*outpoint, vec![], 0, 40)],
-            outputs,
-            0,
-            SUBNETWORK_ID_NATIVE,
-            0,
-            vec![],
-        );
-        let mut tx = MutableTransaction::from_tx(tx);
-        let result = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
-        (tx.tx.unwrap_or_clone(), result)
-    };
+    let spend = |version: u16, outputs: Vec<TransactionOutput>| build_and_validate(&consensus, version, vec![*outpoint], outputs, 40);
     // Spends the parent output into one claim per given key
     let claim = |address_keys: &[Hash]| {
         let outputs = address_keys
