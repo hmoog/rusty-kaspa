@@ -56,7 +56,7 @@ impl UtxoIndexChanges {
         self.utxo_changes.added.insert_into_nested(
             script_public_key,
             UtxoEntryKeySuffixRecord::new(block_daa_score, transaction_outpoint),
-            CompactUtxoEntry::new(amount, is_coinbase, covenant_id).with_static_address(is_static_address),
+            CompactUtxoEntry { amount, is_coinbase, covenant_id, is_static_address },
         );
     }
 
@@ -72,7 +72,7 @@ impl UtxoIndexChanges {
         self.utxo_changes.removed.insert_into_nested(
             script_public_key,
             UtxoEntryKeySuffixRecord::new(block_daa_score, transaction_outpoint),
-            CompactUtxoEntry::new(amount, is_coinbase, covenant_id).with_static_address(is_static_address),
+            CompactUtxoEntry { amount, is_coinbase, covenant_id, is_static_address },
         );
     }
 

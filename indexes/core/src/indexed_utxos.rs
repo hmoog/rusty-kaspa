@@ -189,13 +189,6 @@ impl CompactUtxoEntry {
     pub fn new(amount: u64, is_coinbase: bool, covenant_id: Option<Hash>) -> Self {
         Self { amount, is_coinbase, covenant_id, is_static_address: false }
     }
-
-    /// Returns the entry with its covenant id marked as a static address or as an ordinary covenant id. An entry
-    /// without a covenant id is not marked.
-    pub fn with_static_address(mut self, is_static_address: bool) -> Self {
-        self.is_static_address = is_static_address && self.covenant_id.is_some();
-        self
-    }
 }
 
 impl MemSizeEstimator for CompactUtxoEntry {}
@@ -229,7 +222,8 @@ struct CompactUtxoEntryHumanReadable {
 
 impl From<CompactUtxoEntryHumanReadable> for CompactUtxoEntry {
     fn from(e: CompactUtxoEntryHumanReadable) -> Self {
-        Self::new(e.amount, e.is_coinbase, e.covenant_id).with_static_address(e.is_static_address)
+        let CompactUtxoEntryHumanReadable { amount, is_coinbase, covenant_id, is_static_address } = e;
+        Self { amount, is_coinbase, covenant_id, is_static_address: is_static_address && covenant_id.is_some() }
     }
 }
 
@@ -387,7 +381,7 @@ mod tests {
     #[test]
     fn static_address_is_encoded_in_the_tag() {
         let ordinary = shared_expected(Some(Hash::from_bytes([0x5a; 32])));
-        let marked = ordinary.with_static_address(true);
+        let marked = CompactUtxoEntry { is_static_address: true, ..ordinary };
 
         let mut expected = bytes_from_hex(POST_TOCCATA_SOME_HEX);
         let tag = expected.len() - 33;
@@ -402,7 +396,7 @@ mod tests {
     #[test]
     fn json_roundtrip_with_static_address() {
         let ordinary = CompactUtxoEntry::new(123_456, false, Some(Hash::from_bytes([0x5a; 32])));
-        let marked = ordinary.with_static_address(true);
+        let marked = CompactUtxoEntry { is_static_address: true, ..ordinary };
 
         let json = serde_json::to_value(marked).unwrap();
         assert_eq!(json["is_static_address"], true);
