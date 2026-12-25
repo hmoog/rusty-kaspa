@@ -29,7 +29,7 @@ impl UtxoCollection {
         let static_address = entry.static_address();
         let replaced = self.entries.insert(outpoint, entry);
         if let Some(replaced) = &replaced {
-            self.forget_static_address(&outpoint, replaced);
+            self.forget_static_address(replaced);
         }
         if let Some(static_address) = static_address {
             let carrier = self.static_addresses.insert(static_address, outpoint);
@@ -52,7 +52,7 @@ impl UtxoCollection {
     /// Removes the entry under the outpoint and returns it.
     pub fn remove(&mut self, outpoint: &TransactionOutpoint) -> Option<UtxoEntry> {
         let removed = self.entries.remove(outpoint)?;
-        self.forget_static_address(outpoint, &removed);
+        self.forget_static_address(&removed);
         Some(removed)
     }
 
@@ -67,11 +67,9 @@ impl UtxoCollection {
         self.static_addresses.iter().map(|(static_address, outpoint)| (*static_address, *outpoint))
     }
 
-    /// Forgets the static address of an entry that left the collection, unless another entry carries it by now.
-    fn forget_static_address(&mut self, outpoint: &TransactionOutpoint, entry: &UtxoEntry) {
-        if let Some(static_address) = entry.static_address()
-            && self.static_addresses.get(&static_address) == Some(outpoint)
-        {
+    /// Forgets the static address of an entry that left the collection.
+    fn forget_static_address(&mut self, entry: &UtxoEntry) {
+        if let Some(static_address) = entry.static_address() {
             self.static_addresses.remove(&static_address);
         }
     }

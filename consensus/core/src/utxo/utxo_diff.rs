@@ -659,7 +659,7 @@ mod tests {
         // The id is carried by the first output, next to an output that carries it as an ordinary covenant id
         let mut diff = UtxoDiff::default();
         diff.add_entry(outpoint(1), marked(1)).unwrap();
-        diff.add_entry(outpoint(9), ordinary).unwrap();
+        diff.add_entry(outpoint(9), ordinary.clone()).unwrap();
         assert_eq!(diff.added().resolve_static_address(&covenant_id), Some(outpoint(1)));
         assert_eq!(diff.removed().resolve_static_address(&covenant_id), None);
 
@@ -702,5 +702,12 @@ mod tests {
         diff.remove_entry(&outpoint(1), &marked(1)).unwrap();
         assert_eq!(diff.added().resolve_static_address(&covenant_id), None);
         assert_eq!(diff.added().static_addresses().count(), 0);
+
+        // Nor does an entry without the address that replaces the one which carries it
+        let mut collection = UtxoCollection::from_iter([(outpoint(1), marked(1))]);
+        assert_eq!(collection.insert(outpoint(1), ordinary.clone()), Some(marked(1)));
+        assert_eq!(collection.resolve_static_address(&covenant_id), None);
+        assert_eq!(collection.insert(outpoint(1), marked(2)), Some(ordinary));
+        assert_eq!(collection.resolve_static_address(&covenant_id), Some(outpoint(1)));
     }
 }
