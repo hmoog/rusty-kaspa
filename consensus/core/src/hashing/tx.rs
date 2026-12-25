@@ -245,6 +245,7 @@ fn write_rest_preimage<T: HasherBase>(hasher: &mut T, tx: &Transaction) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tx::CovenantBinding;
     use crate::{
         subnets::{self, SubnetworkId},
         tx::{ComputeCommit, ScriptPublicKey, scriptvec},
@@ -441,16 +442,29 @@ mod tests {
 
     #[test]
     fn test_address_key_is_hashed() {
-        use crate::tx::CovenantBinding;
-
         let binding = CovenantBinding::new(0, Hash::from_u64_word(1));
         let claim = CovenantBinding { address_key: Some(Hash::from_u64_word(2)), ..binding };
+        let other_claim = CovenantBinding { address_key: Some(Hash::from_u64_word(3)), ..binding };
+        let output = |covenant: CovenantBinding| {
+            TransactionOutput::with_covenant(1564, ScriptPublicKey::new(0, scriptvec![1, 2, 3]), Some(covenant))
+        };
         let tx = |covenant: CovenantBinding| {
-            let output = TransactionOutput::with_covenant(1564, ScriptPublicKey::new(0, scriptvec![1, 2, 3]), Some(covenant));
-            Transaction::new(2, Vec::new(), vec![output], 0, SubnetworkId::from_byte(0), 0, Vec::new())
+            Transaction::new(2, Vec::new(), vec![output(covenant)], 0, SubnetworkId::from_byte(0), 0, Vec::new())
         };
 
         assert_ne!(tx(binding).id(), tx(claim).id());
         assert_ne!(hash(&tx(binding)), hash(&tx(claim)));
+        assert_ne!(tx(claim).id(), tx(other_claim).id());
+        assert_ne!(hash(&tx(claim)), hash(&tx(other_claim)));
+
+        // Version 1 ends an output with the covenant id. Version 2 adds a byte that tells whether a key follows, and the key
+        let written = |version: u16, covenant: CovenantBinding| {
+            let mut hasher = PreimageHasher { buff: Vec::new() };
+            write_output(&mut hasher, &output(covenant), version);
+            hasher.buff
+        };
+        let v1 = written(1, binding);
+        assert_eq!(written(2, binding), [&v1[..], &[0u8][..]].concat());
+        assert_eq!(written(2, claim), [&v1[..], &[1u8][..], &Hash::from_u64_word(2).as_bytes()[..]].concat());
     }
 }

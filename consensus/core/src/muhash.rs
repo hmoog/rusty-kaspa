@@ -86,5 +86,20 @@ mod tests {
         let ordinary = UtxoEntry::new(10, ScriptPublicKey::default(), 5, false, Some(Hash::from_u64_word(2)));
         let marked = ordinary.clone().with_static_address(true);
         assert_ne!(MuHash::from_utxo(&outpoint, &ordinary).finalize(), MuHash::from_utxo(&outpoint, &marked).finalize());
+
+        // The mark is one byte after the covenant id
+        struct Bytes(Vec<u8>);
+        impl HasherBase for Bytes {
+            fn update<A: AsRef<[u8]>>(&mut self, data: A) -> &mut Self {
+                self.0.extend_from_slice(data.as_ref());
+                self
+            }
+        }
+        let written = |entry: &UtxoEntry| {
+            let mut bytes = Bytes(Vec::new());
+            write_utxo(&mut bytes, entry, &outpoint);
+            bytes.0
+        };
+        assert_eq!(written(&marked), [&written(&ordinary)[..], &[1u8][..]].concat());
     }
 }
