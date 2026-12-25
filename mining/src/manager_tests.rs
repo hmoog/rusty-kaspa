@@ -22,15 +22,16 @@ mod tests {
         block::TemplateBuildMode,
         coinbase::MinerData,
         config::constants::consensus::{DEFAULT_GAS_PER_LANE_LIMIT, DEFAULT_LANES_PER_BLOCK_LIMIT},
-        constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KASPA, TX_VERSION, TX_VERSION_STATIC_ADDRESSES},
+        constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KASPA, TX_VERSION},
         errors::tx::TxRuleError,
         mass::{BlockLaneLimits, BlockMassLimits, NonContextualMasses, transaction_estimated_serialized_size},
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
         tx::{
-            CovenantBinding, MutableTransaction, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint,
-            TransactionOutput, UtxoEntry, scriptvec,
+            MutableTransaction, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint, TransactionOutput,
+            UtxoEntry, scriptvec,
         },
     };
+    use kaspa_consensus_core::{constants::TX_VERSION_STATIC_ADDRESSES, tx::CovenantBinding};
     use kaspa_hashes::Hash;
     use kaspa_mining_errors::mempool::RuleResult;
     use kaspa_txscript::{

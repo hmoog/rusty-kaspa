@@ -8,6 +8,9 @@ use crate::common::{
 use kaspa_addresses::Address;
 use kaspa_alloc::init_allocator_with_default_settings;
 use kaspa_consensus::params::{Params, SIMNET_GENESIS, SIMNET_PARAMS};
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
+use kaspa_consensus_core::hashing::covenant_id::covenant_id;
+use kaspa_consensus_core::tx::CovenantBinding;
 use kaspa_consensus_core::{
     config::params::OverrideParams,
     constants::{TX_VERSION, TX_VERSION_TOCCATA},
@@ -1345,10 +1348,6 @@ async fn mine_until_carried_by(
 ///    the spend that ends the address, and after that the claim
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn daemon_static_address_sync_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::hashing::covenant_id::covenant_id;
-    use kaspa_consensus_core::tx::CovenantBinding;
-
     init_allocator_with_default_settings();
     kaspa_core::log::try_init_logger("INFO");
 

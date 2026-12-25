@@ -240,16 +240,21 @@ mod tests {
     use crate::{params::MAINNET_PARAMS, processes::transaction_validator::TransactionValidator};
     use core::str::FromStr;
     use itertools::Itertools;
+    use kaspa_consensus_core::Hash;
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
     use kaspa_consensus_core::mass::{ComputeBudget, free_script_units_per_input};
     use kaspa_consensus_core::mass::{GRAMS_PER_COMPUTE_BUDGET_UNIT, MassCalculator, SCRIPT_UNITS_PER_COMPUTE_BUDGET_UNIT};
     use kaspa_consensus_core::sign::sign;
+    use kaspa_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
     use kaspa_consensus_core::subnets::SubnetworkId;
+    use kaspa_consensus_core::tx::CovenantBinding;
     use kaspa_consensus_core::tx::{
         ComputeCommit, MutableTransaction, PopulatedTransaction, ScriptPublicKey, ScriptVec, Transaction, TransactionId,
         TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry,
     };
     use kaspa_consensus_core::utxo::utxo_collection::UtxoCollection;
     use kaspa_core::assert_match;
+    use kaspa_txscript::opcodes::codes::OpTrue;
     use kaspa_txscript::opcodes::codes::{OpCheckSigVerify, OpDup};
     use kaspa_txscript::{
         EngineCtx, EngineFlags,
@@ -441,12 +446,6 @@ mod tests {
     /// A static address is claimed only while no unspent output of the UTXO view carries it.
     #[test]
     fn check_claim_of_a_carried_static_address_test() {
-        use kaspa_consensus_core::Hash;
-        use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-        use kaspa_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
-        use kaspa_consensus_core::tx::CovenantBinding;
-        use kaspa_txscript::opcodes::codes::OpTrue;
-
         let params = MAINNET_PARAMS.clone();
         let tv = TransactionValidator::new_for_tests(
             params.max_tx_inputs,

@@ -224,12 +224,13 @@ fn check_tx_version_specific_fields(tx: &Transaction) -> TxResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use kaspa_consensus_core::{constants::TX_VERSION_STATIC_ADDRESSES, tx::CovenantBinding};
     use kaspa_consensus_core::{
-        constants::{TX_VERSION, TX_VERSION_STATIC_ADDRESSES, TX_VERSION_TOCCATA},
+        constants::{TX_VERSION, TX_VERSION_TOCCATA},
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE, SubnetworkId},
         tx::{
-            ComputeCommit, CovenantBinding, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint,
-            TransactionOutput, scriptvec,
+            ComputeCommit, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint, TransactionOutput,
+            scriptvec,
         },
     };
     use kaspa_core::assert_match;

@@ -1,12 +1,10 @@
 use crate::model::{CirculatingSupply, CirculatingSupplyDiff};
 use kaspa_consensus::test_helpers::*;
+use kaspa_consensus_core::utxo::utxo_collection::UtxoCollectionExtensions;
 use kaspa_consensus_core::{
     BlockHashSet, HashMapCustomHasher,
     tx::ScriptPublicKey,
-    utxo::{
-        utxo_collection::{UtxoCollection, UtxoCollectionExtensions},
-        utxo_diff::UtxoDiff,
-    },
+    utxo::{utxo_collection::UtxoCollection, utxo_diff::UtxoDiff},
 };
 use kaspa_hashes::Hash;
 #[cfg(test)]

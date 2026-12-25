@@ -886,6 +886,7 @@ pub enum TransactionQueryResult {
 
 #[cfg(test)]
 mod tests {
+    use crate::constants::TX_VERSION_STATIC_ADDRESSES;
     use crate::errors::tx::PopulateGenesisCovenantsError;
     use crate::hashing;
     use crate::subnets::SUBNETWORK_ID_NATIVE;
@@ -1331,8 +1332,6 @@ version = 1
     /// The entry of an output is marked if the output claims a static address or continues one.
     #[test]
     fn test_static_address_outputs() {
-        use crate::constants::TX_VERSION_STATIC_ADDRESSES;
-
         let [carried, parent, key] = [1, 2, 3].map(Hash::from_u64_word);
         let claimed = hashing::covenant_id::static_address(parent, key);
         let spk = ScriptPublicKey::default();

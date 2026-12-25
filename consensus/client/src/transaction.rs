@@ -555,6 +555,7 @@ mod tests {
     use crate::output::TransactionOutput;
     use kaspa_consensus_core::subnets::SubnetworkId;
     use kaspa_consensus_core::tx::ScriptPublicKey;
+    use kaspa_hashes::Hash;
     use wasm_bindgen::JsValue;
     use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -651,8 +652,6 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn json_roundtrip_keeps_the_address_key() {
-        use kaspa_hashes::Hash;
-
         let json = r#"{"id":"0000000000000000000000000000000000000000000000000000000000000000","version":2,"inputs":[{"transactionId":"0101010101010101010101010101010101010101010101010101010101010101","index":0,"sequence":0,"sigOpCount":0,"computeBudget":1,"signatureScript":"01","utxo":{"amount":1,"scriptPublicKey":"000001","blockDaaScore":0,"isCoinbase":false}}],"outputs":[{"value":1,"scriptPublicKey":"000001","covenant":{"authorizingInput":0,"covenantId":"abababababababababababababababababababababababababababababababab","addressKey":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}],"subnetworkId":"0000000000000000000000000000000000000000","lockTime":0,"gas":0,"mass":1,"payload":""}"#;
 
         let tx = Transaction::deserialize_from_json(json).expect("txv2 JSON should deserialize");

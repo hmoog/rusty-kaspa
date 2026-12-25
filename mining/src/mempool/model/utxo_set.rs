@@ -1,11 +1,9 @@
 use std::collections::HashSet;
 
+use crate::mempool::model::map::StaticAddressIndex;
 use crate::mempool::{
     errors::RuleResult,
-    model::{
-        map::{OutpointIndex, StaticAddressIndex},
-        tx::DoubleSpend,
-    },
+    model::{map::OutpointIndex, tx::DoubleSpend},
 };
 use kaspa_consensus_core::tx::{MutableTransaction, TransactionId, TransactionOutpoint};
 use kaspa_hashes::Hash;
