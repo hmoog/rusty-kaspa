@@ -195,12 +195,8 @@ impl MemSizeEstimator for CompactUtxoEntry {}
 
 impl From<UtxoEntry> for CompactUtxoEntry {
     fn from(utxo_entry: UtxoEntry) -> Self {
-        Self {
-            amount: utxo_entry.amount,
-            is_coinbase: utxo_entry.is_coinbase,
-            covenant_id: utxo_entry.covenant_id,
-            is_static_address: utxo_entry.is_static_address,
-        }
+        let UtxoEntry { amount, is_coinbase, covenant_id, is_static_address, .. } = utxo_entry;
+        Self { amount, is_coinbase, covenant_id, is_static_address }
     }
 }
 

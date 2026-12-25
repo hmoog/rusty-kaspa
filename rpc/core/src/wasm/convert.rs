@@ -10,16 +10,8 @@ impl From<RpcUtxosByAddressesEntry> for UtxoEntry {
     fn from(entry: RpcUtxosByAddressesEntry) -> UtxoEntry {
         let RpcUtxosByAddressesEntry { address, outpoint, utxo_entry } = entry;
         let RpcUtxoEntry { amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address } = utxo_entry;
-        UtxoEntry {
-            address,
-            outpoint: outpoint.into(),
-            amount,
-            script_public_key,
-            block_daa_score,
-            is_coinbase,
-            covenant_id,
-            is_static_address,
-        }
+        let outpoint = outpoint.into();
+        UtxoEntry { address, outpoint, amount, script_public_key, block_daa_score, is_coinbase, covenant_id, is_static_address }
     }
 }
 
