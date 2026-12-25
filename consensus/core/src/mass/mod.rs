@@ -621,6 +621,20 @@ mod tests {
         }
     }
 
+    /// An output that claims a static address is sized with its address key
+    #[test]
+    fn test_claim_output_serialized_size() {
+        let output =
+            |binding: CovenantBinding| TransactionOutput::with_covenant(1, ScriptPublicKey::from_vec(0, vec![1; 5]), Some(binding));
+        let binding = CovenantBinding::new(0, 1u64.into());
+        let claim = CovenantBinding::claim(0, 1u64.into(), 2u64.into());
+
+        assert_eq!(
+            transaction_output_estimated_serialized_size(&output(claim)),
+            transaction_output_estimated_serialized_size(&output(binding)) + HASH_SIZE as u64
+        );
+    }
+
     /// The row of a static address counts for the transaction that claims the address, on both sides of one that
     /// passes it on, and on the input side of the one that ends it
     #[test]
@@ -647,9 +661,9 @@ mod tests {
         assert_eq!(storage_mass(parent.clone(), covenant_output(4_000_000, claim)), 1_250_000);
         assert_eq!(storage_mass(parent, covenant_output(4_000_000, CovenantBinding::new(0, 1u64.into()))), 0);
 
-        // An output that continues the address is sized like the entry it spends
+        // An output that continues the address is sized like the entry it spends: three units at a lower value
         let carrier = covenant_entry(3_000_000, claim.covenant_id).with_static_address(true);
-        assert_eq!(storage_mass(carrier, covenant_output(3_000_000, CovenantBinding::new(0, claim.covenant_id))), 0);
+        assert_eq!(storage_mass(carrier, covenant_output(2_000_000, CovenantBinding::new(0, claim.covenant_id))), 1_500_000);
 
         // The entry of an address that ends offsets more than the entry of a covenant output of its size
         let output = TransactionOutput::new(500_000, ScriptPublicKey::from_vec(0, vec![]));

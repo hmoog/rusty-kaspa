@@ -4698,9 +4698,10 @@ mod test {
                 run_script(&tx, entries.clone(), 0, spk).expect("auth claim count");
             }
 
-            let spk_invalid = script(|sb| sb.add_i64(7)?.add_op(codes::OpAuthClaimCount));
+            // The transaction has three inputs
+            let spk_invalid = script(|sb| sb.add_i64(3)?.add_op(codes::OpAuthClaimCount));
             let err = run_script(&tx, entries.clone(), 0, spk_invalid).expect_err("auth claim count invalid input");
-            assert!(matches!(err, TxScriptError::InvalidInputIndex(7, 3)));
+            assert!(matches!(err, TxScriptError::InvalidInputIndex(3, 3)));
 
             // The opcode is invalid in a transaction below version 2
             let (tx, entries) = create_transaction_with_claims(TX_VERSION_STATIC_ADDRESSES - 1);
@@ -4728,9 +4729,10 @@ mod test {
             let err = run_script(&tx, entries.clone(), 0, spk_missing).expect_err("auth claim idx missing");
             assert!(matches!(err, TxScriptError::CovenantsError(CovenantsError::InvalidAuthClaimIndex(2, 0, 2))));
 
-            let spk_invalid = script(|sb| sb.add_i64(7)?.add_i64(0)?.add_op(codes::OpAuthClaimIdx));
+            // The transaction has three inputs
+            let spk_invalid = script(|sb| sb.add_i64(3)?.add_i64(0)?.add_op(codes::OpAuthClaimIdx));
             let err = run_script(&tx, entries.clone(), 0, spk_invalid).expect_err("auth claim idx invalid input");
-            assert!(matches!(err, TxScriptError::InvalidInputIndex(7, 3)));
+            assert!(matches!(err, TxScriptError::InvalidInputIndex(3, 3)));
 
             // The opcode is invalid in a transaction below version 2
             let (tx, entries) = create_transaction_with_claims(TX_VERSION_STATIC_ADDRESSES - 1);

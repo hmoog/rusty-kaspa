@@ -813,6 +813,17 @@ mod tests {
     }
 
     #[test]
+    fn static_addresses_activate_on_simnet_alone_unless_overridden() {
+        for params in [MAINNET_PARAMS, TESTNET_PARAMS, DEVNET_PARAMS] {
+            assert_eq!(params.static_addresses_activation, ForkActivation::never());
+        }
+        assert_eq!(SIMNET_PARAMS.static_addresses_activation, ForkActivation::always());
+
+        let overrides = serde_json::from_str::<OverrideParams>(r#"{"static_addresses_activation":5}"#).unwrap();
+        assert_eq!(DEVNET_PARAMS.override_params(overrides).static_addresses_activation, ForkActivation::new(5));
+    }
+
+    #[test]
     fn override_params_rejects_unknown_nested_blockrate_fields() {
         let err = serde_json::from_str::<OverrideParams>(
             r#"{
