@@ -10,6 +10,7 @@ use kaspa_consensus_core::{
     utxo::{
         utxo_diff::{ImmutableUtxoDiff, UtxoDiff},
         utxo_inquirer::{UtxoInquirerError, UtxoInquirerFindTxsFromAcceptanceDataError, UtxoInquirerResult},
+        utxo_view,
     },
 };
 use kaspa_core::trace;
@@ -92,6 +93,7 @@ impl VirtualStateProcessor {
                 .utxo_diffs_store
                 .get(mergeset_meta_data.accepting_block_hash)
                 .map_err(|_| UtxoInquirerError::MissingUtxoDiffForChainBlock(mergeset_meta_data.accepting_block_hash))?;
+            let mut mergeset_claims = None;
             for tx in txs.into_iter() {
                 let mut entries = Vec::with_capacity(tx.inputs.len());
                 for input in tx.inputs.iter() {
@@ -103,12 +105,17 @@ impl VirtualStateProcessor {
                         entries.push(utxo);
                     } else {
                         // third check: if it was not accepted and not in the utxo set, it may have been created and spent in a parallel block.
-                        entries.push(self.resolve_missing_outpoint(
+                        let utxo = self.resolve_missing_outpoint(
                             &input.previous_outpoint,
                             &mergeset_meta_data.acceptance_data,
+                            mergeset_meta_data.accepting_daa_score,
+                        )?;
+                        entries.push(self.mark_static_address(
+                            utxo,
                             &utxo_diff,
                             mergeset_meta_data.accepting_block_hash,
                             mergeset_meta_data.accepting_daa_score,
+                            &mut mergeset_claims,
                         )?);
                     }
                 }
@@ -136,8 +143,6 @@ impl VirtualStateProcessor {
         &self,
         outpoint: &TransactionOutpoint,
         acceptance_data: &AcceptanceData,
-        utxo_diff: &UtxoDiff,
-        accepting_block: Hash,
         accepting_block_daa_score: u64,
     ) -> UtxoInquirerResult<UtxoEntry> {
         // This handles this rare scenario:
@@ -155,44 +160,57 @@ impl VirtualStateProcessor {
             other_tx.is_coinbase(),
             output.covenant.map(|x| x.covenant_id),
         );
-        self.mark_static_address(utxo_entry, other_tx, outpoint.index as usize, utxo_diff, accepting_block, accepting_block_daa_score)
+        Ok(utxo_entry)
     }
 
-    /// Marks the rebuilt entry of output `index` of `tx`, which the mergeset of `accepting_block` created and spent,
-    /// if the output carried a static address. The entry its authorizing input spent is one the diff of the chain
-    /// block removed, or one more output the mergeset created and spent.
+    /// Marks an entry that the mergeset of `accepting_block` created and spent if its covenant id is a static address.
+    /// It is one if an entry on either side of the diff of the block carries it as one, or else if a transaction the
+    /// mergeset accepted claims it. `mergeset_claims` holds those claims from the first entry that needs them.
     fn mark_static_address(
         &self,
         entry: UtxoEntry,
-        tx: &Transaction,
-        index: usize,
         utxo_diff: &UtxoDiff,
         accepting_block: Hash,
-        accepting_block_daa_score: u64,
+        accepting_daa_score: u64,
+        mergeset_claims: &mut Option<HashSet<Hash>>,
     ) -> UtxoInquirerResult<UtxoEntry> {
-        let Some(binding) = tx.outputs[index].covenant else { return Ok(entry) };
-        // A claim carries its address whatever its authorizing input spent
-        let authorizing_entry = match tx.inputs.get(binding.authorizing_input as usize).filter(|_| !binding.is_claim()) {
-            Some(input) => match utxo_diff.removed().get(&input.previous_outpoint) {
-                Some(spent_entry) => Some(spent_entry.clone()),
-                None => {
-                    let acceptance_data = self
-                        .acceptance_data_store
-                        .get(accepting_block)
-                        .map_err(|_| UtxoInquirerError::MissingAcceptanceDataForChainBlock(accepting_block))?;
-                    let outpoint = &input.previous_outpoint;
-                    Some(self.resolve_missing_outpoint(
-                        outpoint,
-                        &acceptance_data,
-                        utxo_diff,
-                        accepting_block,
-                        accepting_block_daa_score,
-                    )?)
-                }
-            },
-            None => None,
-        };
-        Ok(entry.with_static_address(binding.is_static_address(authorizing_entry.as_ref())))
+        let Some(covenant_id) = entry.covenant_id else { return Ok(entry) };
+        if [utxo_diff.removed(), utxo_diff.added()]
+            .into_iter()
+            .any(|entries| utxo_view::UtxoView::resolve_static_address(entries, &covenant_id).is_some())
+        {
+            return Ok(entry.with_static_address(true));
+        }
+        if mergeset_claims.is_none() {
+            *mergeset_claims = Some(self.claimed_static_addresses(accepting_block, accepting_daa_score)?);
+        }
+        let is_claimed = mergeset_claims.as_ref().is_some_and(|claims| claims.contains(&covenant_id));
+        Ok(entry.with_static_address(is_claimed))
+    }
+
+    /// Returns the static addresses claimed by the transactions that the mergeset of a chain block accepted.
+    fn claimed_static_addresses(&self, accepting_block: Hash, accepting_daa_score: u64) -> UtxoInquirerResult<HashSet<Hash>> {
+        let mut claimed = HashSet::new();
+        // A block below the activation merges no block with a transaction that claims a static address
+        if !self.static_addresses_activation.is_active(accepting_daa_score) {
+            return Ok(claimed);
+        }
+        let acceptance_data = self
+            .acceptance_data_store
+            .get(accepting_block)
+            .map_err(|_| UtxoInquirerError::MissingAcceptanceDataForChainBlock(accepting_block))?;
+        for mbad in acceptance_data.iter() {
+            let block_txs = self
+                .block_transactions_store
+                .get(mbad.block_hash)
+                .map_err(|_| UtxoInquirerError::MissingBlockFromBlockTxStore(mbad.block_hash))?;
+            for accepted in &mbad.accepted_transactions {
+                let idx = accepted.index_within_block as usize;
+                let tx = block_txs.get(idx).ok_or(UtxoInquirerError::MissingTransactionIndexOfBlock(idx, mbad.block_hash))?;
+                claimed.extend(tx.claimed_static_addresses());
+            }
+        }
+        Ok(claimed)
     }
 
     pub fn get_populated_transactions_by_block_acceptance_data(
@@ -216,29 +234,28 @@ impl VirtualStateProcessor {
         let txs = self.find_txs_from_acceptance_data(tx_ids, &acceptance_data_for_this_block)?;
 
         let mut populated_txs = Vec::<SignableTransaction>::with_capacity(txs.len());
+        let mut mergeset_claims = None;
 
         for tx in txs.iter() {
             let mut entries = Vec::with_capacity(tx.inputs.len());
             for input in tx.inputs.iter() {
                 let filled_utxo = if let Some(utxo) = utxo_diff.removed().get(&input.previous_outpoint).cloned() {
                     Some(utxo)
-                } else if let Some((creator, utxo)) = populated_txs.iter().map(|ptx| &ptx.tx).chain(txs.iter()).find_map(|tx| {
+                } else if let Some(utxo) = populated_txs.iter().map(|ptx| &ptx.tx).chain(txs.iter()).find_map(|tx| {
                     if tx.id() == input.previous_outpoint.transaction_id {
                         let output = &tx.outputs[input.previous_outpoint.index as usize];
-                        let utxo = UtxoEntry::new(
+                        Some(UtxoEntry::new(
                             output.value,
                             output.script_public_key.clone(),
                             accepting_daa_score,
                             tx.is_coinbase(),
                             output.covenant.map(|x| x.covenant_id),
-                        );
-                        Some((tx, utxo))
+                        ))
                     } else {
                         None
                     }
                 }) {
-                    let index = input.previous_outpoint.index as usize;
-                    Some(self.mark_static_address(utxo, creator, index, &utxo_diff, accepting_block, accepting_daa_score)?)
+                    Some(self.mark_static_address(utxo, &utxo_diff, accepting_block, accepting_daa_score, &mut mergeset_claims)?)
                 } else {
                     // When trying to resolve the missing outpoint, the transaction data we need is going to come from the acceptance
                     // data of some other block that was merged by this chain block. We cannot use "acceptance_data_for_this_block" as that
@@ -250,13 +267,8 @@ impl VirtualStateProcessor {
                         .acceptance_data_store
                         .get(accepting_block)
                         .map_err(|_| UtxoInquirerError::MissingAcceptanceDataForChainBlock(accepting_block))?;
-                    Some(self.resolve_missing_outpoint(
-                        &input.previous_outpoint,
-                        &full_acceptance_data,
-                        &utxo_diff,
-                        accepting_block,
-                        accepting_daa_score,
-                    )?)
+                    let utxo = self.resolve_missing_outpoint(&input.previous_outpoint, &full_acceptance_data, accepting_daa_score)?;
+                    Some(self.mark_static_address(utxo, &utxo_diff, accepting_block, accepting_daa_score, &mut mergeset_claims)?)
                 };
 
                 entries.push(filled_utxo.ok_or(UtxoInquirerError::MissingUtxoEntryForOutpoint(input.previous_outpoint))?);
@@ -290,37 +302,31 @@ impl VirtualStateProcessor {
         let txs = self.find_txs_from_acceptance_data(tx_ids, &acceptance_data)?;
 
         let mut populated_txs = Vec::<SignableTransaction>::with_capacity(txs.len());
+        let mut mergeset_claims = None;
 
         for tx in txs.iter() {
             let mut entries = Vec::with_capacity(tx.inputs.len());
             for input in tx.inputs.iter() {
                 let filled_utxo = if let Some(utxo) = utxo_diff.removed().get(&input.previous_outpoint).cloned() {
                     Some(utxo)
-                } else if let Some((creator, utxo)) = populated_txs.iter().map(|ptx| &ptx.tx).chain(txs.iter()).find_map(|tx| {
+                } else if let Some(utxo) = populated_txs.iter().map(|ptx| &ptx.tx).chain(txs.iter()).find_map(|tx| {
                     if tx.id() == input.previous_outpoint.transaction_id {
                         let output = &tx.outputs[input.previous_outpoint.index as usize];
-                        let utxo = UtxoEntry::new(
+                        Some(UtxoEntry::new(
                             output.value,
                             output.script_public_key.clone(),
                             accepting_daa_score,
                             tx.is_coinbase(),
                             output.covenant.map(|x| x.covenant_id),
-                        );
-                        Some((tx, utxo))
+                        ))
                     } else {
                         None
                     }
                 }) {
-                    let index = input.previous_outpoint.index as usize;
-                    Some(self.mark_static_address(utxo, creator, index, &utxo_diff, accepting_block, accepting_daa_score)?)
+                    Some(self.mark_static_address(utxo, &utxo_diff, accepting_block, accepting_daa_score, &mut mergeset_claims)?)
                 } else {
-                    Some(self.resolve_missing_outpoint(
-                        &input.previous_outpoint,
-                        &acceptance_data,
-                        &utxo_diff,
-                        accepting_block,
-                        accepting_daa_score,
-                    )?)
+                    let utxo = self.resolve_missing_outpoint(&input.previous_outpoint, &acceptance_data, accepting_daa_score)?;
+                    Some(self.mark_static_address(utxo, &utxo_diff, accepting_block, accepting_daa_score, &mut mergeset_claims)?)
                 };
 
                 entries.push(filled_utxo.ok_or(UtxoInquirerError::MissingUtxoEntryForOutpoint(input.previous_outpoint))?);

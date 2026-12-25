@@ -3450,8 +3450,8 @@ async fn static_address_spend_test() {
 /// among the outputs the merged blocks have created and spent so far:
 /// 1. Of two claims of one address in parallel blocks, the one on the selected chain is accepted
 /// 2. A claim in a merged block is accepted when a block merged before it ends the address
-/// 3. An output that one mergeset creates and spends is reported with its mark, whether its address was claimed in
-///    the mergeset or carried into it
+/// 3. An output that one mergeset creates and spends is reported with its mark, whether its address was carried into
+///    the mergeset, is carried out of it, or is claimed and ended within it
 #[tokio::test]
 async fn static_address_mergeset_test() {
     use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
@@ -3464,6 +3464,8 @@ async fn static_address_mergeset_test() {
     let parent_covenant_id = Hash::from_bytes([0x50; 32]);
     let address_key = Hash::from_bytes([0x5a; 32]);
     let address = static_address(parent_covenant_id, address_key);
+    let second_address_key = Hash::from_bytes([0x5b; 32]);
+    let second_address = static_address(parent_covenant_id, second_address_key);
 
     // Two outputs of the parent covenant, each able to authorize a claim
     let amount = 100 * SOMPI_PER_KASPA;
@@ -3532,42 +3534,55 @@ async fn static_address_mergeset_test() {
     consensus.add_utxo_valid_block_with_parents(31.into(), vec![30.into()], vec![end_tx.clone()]).await.unwrap();
     assert_eq!(holder(), None);
 
-    // The third claims it again from the parent output that is still unspent, which also continues its covenant
+    // The third claims it again from the parent output that is still unspent, which also continues its covenant and
+    // claims a second address
     let reclaim_tx = build(
         vec![first_parent_outpoint],
-        vec![bound(amount / 2 - fee, claim_binding), bound(amount / 2, CovenantBinding::new(0, parent_covenant_id))],
+        vec![
+            bound(amount / 2 - fee, claim_binding),
+            bound(amount / 4, CovenantBinding::new(0, parent_covenant_id)),
+            bound(amount / 4, CovenantBinding::claim(0, parent_covenant_id, second_address_key)),
+        ],
     );
     consensus.add_utxo_valid_block_with_parents(32.into(), vec![31.into()], vec![reclaim_tx.clone()]).await.unwrap();
     assert_eq!(holder(), Some(TransactionOutpoint::new(reclaim_tx.id(), 0)));
 
-    // The fourth and the fifth pass on both: the address in the first output, the parent covenant in the second
-    let pass = |previous: &Transaction| {
-        build(
-            vec![TransactionOutpoint::new(previous.id(), 0), TransactionOutpoint::new(previous.id(), 1)],
-            vec![
-                bound(previous.outputs[0].value - fee, CovenantBinding::new(0, address)),
-                bound(previous.outputs[1].value, CovenantBinding::new(1, parent_covenant_id)),
-            ],
-        )
+    // The fourth and the fifth spend the three outputs of their predecessor. Both pass on the address in the first
+    // output and the parent covenant in the second. The fourth passes on the second address in a third output, and
+    // the fifth ends it.
+    let second_holder = || consensus.resolve_static_address(second_address).map(|(outpoint, _)| outpoint);
+    let pass = |previous: &Transaction, passes_second_address: bool| {
+        let mut outputs = vec![
+            bound(previous.outputs[0].value - fee, CovenantBinding::new(0, address)),
+            bound(previous.outputs[1].value, CovenantBinding::new(1, parent_covenant_id)),
+        ];
+        if passes_second_address {
+            outputs.push(bound(previous.outputs[2].value, CovenantBinding::new(2, second_address)));
+        }
+        build((0..3).map(|index| TransactionOutpoint::new(previous.id(), index)).collect(), outputs)
     };
-    let pass_tx = pass(&reclaim_tx);
+    let pass_tx = pass(&reclaim_tx, true);
     consensus.add_utxo_valid_block_with_parents(33.into(), vec![32.into()], vec![pass_tx.clone()]).await.unwrap();
-    let second_pass_tx = pass(&pass_tx);
+    assert_eq!(second_holder(), Some(TransactionOutpoint::new(pass_tx.id(), 2)));
+    let second_pass_tx = pass(&pass_tx, false);
     consensus.add_utxo_valid_block_with_parents(34.into(), vec![33.into()], vec![second_pass_tx.clone()]).await.unwrap();
     let last_outpoint = TransactionOutpoint::new(second_pass_tx.id(), 0);
     assert_eq!(holder(), Some(last_outpoint));
+    assert_eq!(second_holder(), None);
 
     // Block 40 merges the five blocks. Within its mergeset the address is passed on, ended, claimed and passed on
-    // twice.
+    // twice, and the second address is claimed, passed on and ended.
     let status = consensus.add_utxo_valid_block_with_parents(40.into(), vec![26.into(), 34.into()], vec![]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(consensus.get_sink(), Hash::from(40u64));
     assert_eq!(holder(), Some(last_outpoint));
     assert!(!is_unspent(address_outpoint));
+    assert_eq!(second_holder(), None);
 
     // The outputs that the mergeset created and spent are reported with their marks. The transaction that ends the
     // address spends an output which carried it on from before the mergeset. Of the outputs the last two transactions
-    // spend, the first carried the address claimed in the mergeset and the second an ordinary covenant id.
+    // spend, the first carried the address claimed in the mergeset, the second an ordinary covenant id, and the third
+    // the second address, which no output carries before or after the mergeset.
     let input_marks = |result: &TransactionQueryResult, tx: &Transaction| -> Vec<bool> {
         let TransactionQueryResult::SignableTransaction(populated_txs) = result else { panic!("expected populated transactions") };
         let populated_tx = populated_txs.iter().find(|populated_tx| populated_tx.tx.id() == tx.id()).unwrap();
@@ -3575,14 +3590,14 @@ async fn static_address_mergeset_test() {
     };
     let result = consensus.get_transactions_by_accepting_block(40.into(), None, TransactionType::SignableTransaction).unwrap();
     assert_eq!(input_marks(&result, &end_tx), [true]);
-    assert_eq!(input_marks(&result, &pass_tx), [true, false]);
-    assert_eq!(input_marks(&result, &second_pass_tx), [true, false]);
+    assert_eq!(input_marks(&result, &pass_tx), [true, false, true]);
+    assert_eq!(input_marks(&result, &second_pass_tx), [true, false, true]);
     let acceptance_data = consensus.get_block_acceptance_data(40.into()).unwrap();
     let merged_block = acceptance_data.iter().find(|merged_block| merged_block.block_hash == Hash::from(34u64)).unwrap().clone();
     let result = consensus
         .get_transactions_by_block_acceptance_data(40.into(), merged_block, None, TransactionType::SignableTransaction)
         .unwrap();
-    assert_eq!(input_marks(&result, &second_pass_tx), [true, false]);
+    assert_eq!(input_marks(&result, &second_pass_tx), [true, false, true]);
 
     consensus.shutdown(wait_handles);
 }
