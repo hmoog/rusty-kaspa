@@ -89,7 +89,7 @@ impl TransactionValidator {
     }
 
     // TODO(post-static-addresses): Remove the contextual check and only leave the isolated one after the HF
-    fn check_transaction_version(&self, tx: &Transaction, block_daa_score: u64) -> TxResult<()> {
+    pub(crate) fn check_transaction_version(&self, tx: &Transaction, block_daa_score: u64) -> TxResult<()> {
         if tx.version >= TX_VERSION_STATIC_ADDRESSES && !self.static_addresses_activation.is_active(block_daa_score) {
             return Err(TxRuleError::UnknownTxVersion(tx.version));
         }

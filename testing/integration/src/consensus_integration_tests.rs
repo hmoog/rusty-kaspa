@@ -3233,9 +3233,20 @@ async fn static_address_activation_test() {
     // There the version is unknown, to the mempool and in a block
     let (claim_tx, result) = claim();
     assert_eq!(result, Err(TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)));
-    let block = consensus.build_block_with_parents_and_transactions(100.into(), vec![tip], vec![claim_tx]);
+    let block = consensus.build_block_with_parents_and_transactions(100.into(), vec![tip], vec![claim_tx.clone()]);
     assert_eq!(block.header.daa_score, activation_daa_score - 1);
     let status = consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await;
+    assert!(
+        matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)))),
+        "status = {status:?}"
+    );
+
+    // And in a trusted block, whose body a node receives for a header it holds
+    let block = consensus.build_block_with_parents_and_transactions(101.into(), vec![tip], vec![claim_tx]).to_immutable();
+    let status = consensus.validate_and_insert_block(Block::from_header_arc(block.header.clone())).virtual_state_task.await;
+    assert!(matches!(status, Ok(BlockStatus::StatusHeaderOnly)), "status = {status:?}");
+    let ghostdag = consensus.get_ghostdag_data(block.hash()).unwrap();
+    let status = consensus.validate_and_insert_trusted_block(TrustedBlock::new(block, ghostdag)).virtual_state_task.await;
     assert!(
         matches!(status, Err(RuleError::TxInContextFailed(_, TxRuleError::UnknownTxVersion(TX_VERSION_STATIC_ADDRESSES)))),
         "status = {status:?}"
