@@ -3480,9 +3480,9 @@ async fn static_address_mergeset_test() {
     let parallel_claim_tx = build(vec![second_parent_outpoint], vec![bound(amount - fee, claim_binding)]);
     let address_outpoint = TransactionOutpoint::new(parallel_claim_tx.id(), 0);
 
-    // Block 1 holds one claim. The other is in a parallel block whose chain becomes the selected one, and block 13
-    // merges both: the output of the selected chain carries the address, and the claim of block 1 is not accepted,
-    // which leaves the parent output it spends unspent.
+    // Block 1 holds one claim. The other is in block 11, on a longer chain, and block 13 on that chain merges block 1:
+    // the output of the selected chain carries the address, and the claim of block 1 is not accepted, which leaves the
+    // parent output it spends unspent.
     let status = consensus.add_utxo_valid_block_with_parents(1.into(), vec![genesis], vec![claim_tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), Some(claimed_outpoint));
@@ -3579,6 +3579,29 @@ async fn static_address_mergeset_test() {
         .get_transactions_by_block_acceptance_data(40.into(), merged_block, None, TransactionType::SignableTransaction)
         .unwrap();
     assert_eq!(input_marks(&result, &second_pass_tx), [true, false, true]);
+
+    // Block 60 merges two blocks that pass the address on, next to a longer chain of empty blocks. No transaction of
+    // its mergeset claims the address, so the mark of the output which the mergeset created and spent comes from the
+    // outputs that carry the address into the mergeset and out of it.
+    let mut tip = Hash::from(40u64);
+    for i in 41..=43u64 {
+        consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await.unwrap();
+        tip = i.into();
+    }
+    let carry = |previous: &Transaction| {
+        let output = bound(previous.outputs[0].value - fee, CovenantBinding::new(0, address));
+        build(vec![TransactionOutpoint::new(previous.id(), 0)], vec![output])
+    };
+    let carry_tx = carry(&second_pass_tx);
+    consensus.add_utxo_valid_block_with_parents(50.into(), vec![40.into()], vec![carry_tx.clone()]).await.unwrap();
+    let second_carry_tx = carry(&carry_tx);
+    consensus.add_utxo_valid_block_with_parents(51.into(), vec![50.into()], vec![second_carry_tx.clone()]).await.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(60.into(), vec![43.into(), 51.into()], vec![]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    assert_eq!(consensus.get_sink(), Hash::from(60u64));
+    assert_eq!(holder(), Some(TransactionOutpoint::new(second_carry_tx.id(), 0)));
+    let result = consensus.get_transactions_by_accepting_block(60.into(), None, TransactionType::SignableTransaction).unwrap();
+    assert_eq!(input_marks(&result, &second_carry_tx), [true]);
 
     consensus.shutdown(wait_handles);
 }
