@@ -22,7 +22,7 @@ pub struct TransactionValidator {
     ghostdag_k: KType,
     sig_cache: Cache<SigCacheKey, bool>,
     mass_per_sig_op: u64,
-    static_addresses_activation: ForkActivation,
+    pub(crate) static_addresses_activation: ForkActivation,
 
     pub(crate) mass_calculator: MassCalculator,
 }

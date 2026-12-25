@@ -192,7 +192,7 @@ impl VirtualStateProcessor {
     fn claimed_static_addresses(&self, accepting_block: Hash, accepting_daa_score: u64) -> UtxoInquirerResult<HashSet<Hash>> {
         let mut claimed = HashSet::new();
         // A block below the activation merges no block with a transaction that claims a static address
-        if !self.static_addresses_activation.is_active(accepting_daa_score) {
+        if !self.transaction_validator.static_addresses_activation.is_active(accepting_daa_score) {
             return Ok(claimed);
         }
         let acceptance_data = self

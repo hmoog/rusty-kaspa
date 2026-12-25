@@ -35,7 +35,7 @@ use crate::{
             virtual_state::{LkgVirtualState, SeqCommit, VirtualState, VirtualStateStoreReader, VirtualStores},
         },
     },
-    params::{ForkActivation, Params},
+    params::Params,
     pipeline::{
         ProcessingCounters, deps_manager::VirtualStateProcessingMessage, pruning_processor::processor::PruningProcessingMessage,
         virtual_processor::utxo_validation::UtxoProcessingContext,
@@ -120,7 +120,6 @@ pub struct VirtualStateProcessor {
     pub(super) finality_depth: u64,
     pub(super) mempool_mass_cofactors: kaspa_consensus_core::mass::MassCofactors,
     pub(super) block_version: u16,
-    pub(super) static_addresses_activation: ForkActivation,
 
     // Stores
     pub(super) statuses_store: Arc<RwLock<DbStatusesStore>>,
@@ -206,7 +205,6 @@ impl VirtualStateProcessor {
             mergeset_size_limit: params.mergeset_size_limit(),
             mempool_mass_cofactors: params.block_mass_cofactors(),
             block_version: params.block_version(),
-            static_addresses_activation: params.static_addresses_activation,
 
             db,
             statuses_store: storage.statuses_store.clone(),
