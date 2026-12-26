@@ -8,6 +8,7 @@ use crate::common::{
 use kaspa_addresses::Address;
 use kaspa_alloc::init_allocator_with_default_settings;
 use kaspa_consensus::params::{Params, SIMNET_GENESIS, SIMNET_PARAMS, TESTNET14_PARAMS};
+use kaspa_consensus_core::config::params::ForkActivation;
 use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
 use kaspa_consensus_core::hashing::covenant_id::covenant_id;
 use kaspa_consensus_core::tx::CovenantBinding;
@@ -1502,21 +1503,36 @@ async fn mine_until_carried_by(
 ///    the spend that ends the address, and after that the claim
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn daemon_static_address_sync_test() {
+    daemon_static_address_sync(Args { simnet: true, ..Default::default() }, SIMNET_PARAMS).await;
+}
+
+/// The same on a network that commits to its UTXO set with QuHash
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn daemon_static_address_quhash_sync_test() {
+    daemon_static_address_sync(Args { testnet: true, testnet_suffix: 14, ..Default::default() }, TESTNET14_PARAMS).await;
+}
+
+async fn daemon_static_address_sync(network_args: Args, network_params: Params) {
     init_allocator_with_default_settings();
     kaspa_core::log::try_init_logger("INFO");
 
     // Depths of a few hundred blocks, so that the pruning point moves within the test
-    let override_params_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/params/seqcommit_sync_test_params.json");
-    let params = load_override_params(&override_params_path);
+    let mut overrides: OverrideParams =
+        serde_json::from_str(include_str!("../testdata/params/seqcommit_sync_test_params.json")).unwrap();
+    overrides.skip_proof_of_work = Some(true);
+    overrides.static_addresses_activation = Some(ForkActivation::always());
+    let params_file = tempfile::NamedTempFile::new().unwrap();
+    serde_json::to_writer(params_file.as_file(), &overrides).unwrap();
+    let params = network_params.override_params(overrides);
 
     let args = Args {
-        simnet: true,
         unsafe_rpc: true,
         enable_unsynced_mining: true,
+        disable_dns_seeding: true,
         disable_upnp: true,
         utxoindex: true,
-        override_params_file: Some(override_params_path.to_string_lossy().to_string()),
-        ..Default::default()
+        override_params_file: Some(params_file.path().to_str().unwrap().to_owned()),
+        ..network_args
     };
     let total_fd_limit = 10;
     let mut kaspad1 = Daemon::new_random_with_args(args.clone(), total_fd_limit);
@@ -1617,7 +1633,7 @@ async fn daemon_static_address_sync_test() {
     for _ in 0..2 * params.pruning_depth() + params.finality_depth() {
         mine_one(&rpc_client1, &miner_address).await;
         let pruning_point = rpc_client1.get_block_dag_info().await.unwrap().pruning_point_hash;
-        if pruning_point != SIMNET_GENESIS.hash {
+        if pruning_point != params.genesis.hash {
             pruning_point_daa_score = rpc_client1.get_block(pruning_point, false).await.unwrap().header.daa_score;
             if pruning_point_daa_score > carried_daa_score {
                 break;
@@ -1656,7 +1672,7 @@ async fn daemon_static_address_sync_test() {
     // The pruning point of the second node is not genesis, and the node processed the bodies of fewer blocks than the
     // first node, which mined every block: it did not replay the blocks since genesis
     let synced_pruning_point = rpc_client2.get_block_dag_info().await.unwrap().pruning_point_hash;
-    assert_ne!(synced_pruning_point, SIMNET_GENESIS.hash, "the second node did not sync from the pruning point");
+    assert_ne!(synced_pruning_point, params.genesis.hash, "the second node did not sync from the pruning point");
     let mined = rpc_client1.get_metrics(false, false, false, true, false, false).await.unwrap().consensus_metrics.unwrap();
     let synced = rpc_client2.get_metrics(false, false, false, true, false, false).await.unwrap().consensus_metrics.unwrap();
     assert!(
