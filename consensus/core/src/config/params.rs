@@ -1,11 +1,11 @@
 pub use super::{
     bps::{Bps, TenBps},
     constants::consensus::*,
-    genesis::{DEVNET_GENESIS, GENESIS, GenesisBlock, SIMNET_GENESIS, TESTNET_GENESIS},
+    genesis::{DEVNET_GENESIS, GENESIS, GenesisBlock, SIMNET_GENESIS, TESTNET_GENESIS, TESTNET14_GENESIS},
 };
 use crate::{
     BlockLevel, KType,
-    constants::{BLOCK_VERSION, STORAGE_MASS_PARAMETER},
+    constants::{BLOCK_VERSION, BLOCK_VERSION_PQ, STORAGE_MASS_PARAMETER},
     mass::{BlockLaneLimits, BlockMassLimits, MassCofactors},
     network::{NetworkId, NetworkType},
 };
@@ -264,6 +264,8 @@ pub struct OverrideParams {
     /// Crescendo activation DAA score
     pub crescendo_activation: Option<ForkActivation>,
 
+    /// Activation DAA score for the post-quantum signature opcodes and QuHash
+    pub pq_activation: Option<ForkActivation>,
     /// Static addresses activation DAA score
     pub static_addresses_activation: Option<ForkActivation>,
 }
@@ -295,6 +297,7 @@ impl From<Params> for OverrideParams {
             pruning_proof_m: Some(p.pruning_proof_m),
             blockrate: Some(p.blockrate),
             crescendo_activation: Some(p.crescendo_activation),
+            pq_activation: Some(p.pq_activation),
             static_addresses_activation: Some(p.static_addresses_activation),
         }
     }
@@ -362,6 +365,8 @@ pub struct Params {
     /// Crescendo activation DAA score
     pub crescendo_activation: ForkActivation,
 
+    /// Activation DAA score for the post-quantum signature opcodes and QuHash
+    pub pq_activation: ForkActivation,
     /// Static addresses activation DAA score
     pub static_addresses_activation: ForkActivation,
 }
@@ -472,8 +477,13 @@ impl Params {
         min(self.blockrate.pruning_depth, anticone_finalization_depth)
     }
 
+    // TODO(QuHash): Select the version by DAA score once scheduled migration is supported.
     pub fn block_version(&self) -> u16 {
-        BLOCK_VERSION
+        match self.pq_activation.0 {
+            ForkActivation::NEVER => BLOCK_VERSION,
+            ForkActivation::ALWAYS => BLOCK_VERSION_PQ,
+            _ => panic!("Scheduled PQ activation requires QuHash migration support"),
+        }
     }
 
     pub fn network_name(&self) -> String {
@@ -544,6 +554,7 @@ impl Params {
                 .unwrap_or(self.pre_crescendo_target_time_per_block),
 
             crescendo_activation: overrides.crescendo_activation.unwrap_or(self.crescendo_activation),
+            pq_activation: overrides.pq_activation.unwrap_or(self.pq_activation),
             static_addresses_activation: overrides.static_addresses_activation.unwrap_or(self.static_addresses_activation),
         }
     }
@@ -580,6 +591,7 @@ impl From<NetworkId> for Params {
             NetworkType::Mainnet => MAINNET_PARAMS,
             NetworkType::Testnet => match value.suffix {
                 Some(10) => TESTNET_PARAMS,
+                Some(14) => TESTNET14_PARAMS,
                 Some(x) => panic!("Testnet suffix {} is not supported", x),
                 None => panic!("Testnet suffix not provided"),
             },
@@ -656,6 +668,9 @@ pub const MAINNET_PARAMS: Params = Params {
 
     // Roughly 2025-05-05 1500 UTC
     crescendo_activation: ForkActivation::new(110_165_000),
+
+    // Resolve all TODO(PQ) and TODO(QuHash) items before scheduling mainnet activation.
+    pq_activation: ForkActivation::never(),
     static_addresses_activation: ForkActivation::never(),
 };
 
@@ -713,6 +728,51 @@ pub const TESTNET_PARAMS: Params = Params {
 
     // 18:30 UTC, March 6, 2025
     crescendo_activation: ForkActivation::new(88_657_000),
+    pq_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::never(),
+};
+
+pub const TESTNET14_PARAMS: Params = Params {
+    dns_seeders: &["n-testnet-14.kaspa.ws"],
+    net: NetworkId::with_suffix(NetworkType::Testnet, 14),
+    genesis: TESTNET14_GENESIS,
+    timestamp_deviation_tolerance: TIMESTAMP_DEVIATION_TOLERANCE,
+    max_difficulty_target: MAX_DIFFICULTY_TARGET,
+    max_difficulty_target_f64: MAX_DIFFICULTY_TARGET_AS_F64,
+    past_median_time_window_size: MEDIAN_TIME_SAMPLED_WINDOW_SIZE as usize,
+    difficulty_window_size: DIFFICULTY_SAMPLED_WINDOW_SIZE as usize,
+    min_difficulty_window_size: MIN_DIFFICULTY_WINDOW_SIZE,
+    coinbase_payload_script_public_key_max_len: 150,
+    max_coinbase_payload_len: 204,
+
+    // Limit the cost of calculating compute/transient/storage masses
+    max_tx_inputs: 1000,
+    max_tx_outputs: 1000,
+    // Transient mass caps the entire block's transient footprint at 250KB, so no individual signature script can exceed it.
+    max_signature_script_len: MAX_SIGNATURE_SCRIPT_LEN,
+    // Retain a 10KB per-output guard; compute mass caps aggregate script-public-key bytes at roughly 45.5KB per block.
+    // Note that storage mass will kick in and gradually penalize also for lower lengths (generalized KIP-0009, plurality will be high).
+    max_script_public_key_len: 10_000,
+
+    mass_per_tx_byte: 1,
+    mass_per_script_pub_key_byte: 10,
+    mass_per_sig_op: 1000,
+    block_mass_limits: BlockMassLimits { compute: 500_000, storage: 500_000, transient: 1_000_000 },
+    block_lane_limits: BlockLaneLimits { lanes_per_block: DEFAULT_LANES_PER_BLOCK_LIMIT, gas_per_lane: DEFAULT_GAS_PER_LANE_LIMIT },
+
+    storage_mass_parameter: STORAGE_MASS_PARAMETER,
+    deflationary_phase_daa_score: 0,
+    pre_deflationary_phase_base_subsidy: 50000000000,
+    skip_proof_of_work: false,
+    max_block_level: 250,
+    pruning_proof_m: 1000,
+
+    blockrate: BlockrateParams::new::<10>(),
+
+    pre_crescendo_target_time_per_block: 1000,
+
+    crescendo_activation: ForkActivation::always(),
+    pq_activation: ForkActivation::always(),
     static_addresses_activation: ForkActivation::never(),
 };
 
@@ -756,6 +816,7 @@ pub const SIMNET_PARAMS: Params = Params {
     pre_crescendo_target_time_per_block: TenBps::target_time_per_block(),
 
     crescendo_activation: ForkActivation::always(),
+    pq_activation: ForkActivation::never(),
     static_addresses_activation: ForkActivation::always(),
 };
 
@@ -798,12 +859,34 @@ pub const DEVNET_PARAMS: Params = Params {
     pre_crescendo_target_time_per_block: TenBps::target_time_per_block(),
 
     crescendo_activation: ForkActivation::always(),
+    pq_activation: ForkActivation::never(),
     static_addresses_activation: ForkActivation::never(),
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_version_follows_fixed_pq_activation() {
+        for params in [MAINNET_PARAMS, TESTNET_PARAMS, DEVNET_PARAMS, SIMNET_PARAMS] {
+            assert_eq!(params.block_version(), 2);
+        }
+        assert_eq!(TESTNET14_PARAMS.block_version(), 3);
+
+        let enable = OverrideParams { pq_activation: Some(ForkActivation::always()), ..DEVNET_PARAMS.into() };
+        let disable = OverrideParams { pq_activation: Some(ForkActivation::never()), ..TESTNET14_PARAMS.into() };
+        assert_eq!(DEVNET_PARAMS.override_params(enable).block_version(), 3);
+        assert_eq!(TESTNET14_PARAMS.override_params(disable).block_version(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "Scheduled PQ activation requires QuHash migration support")]
+    fn block_version_rejects_scheduled_pq_activation() {
+        let mut params = DEVNET_PARAMS;
+        params.pq_activation = ForkActivation::new(42);
+        params.block_version();
+    }
 
     #[test]
     fn override_params_rejects_unknown_top_level_fields() {
@@ -814,7 +897,7 @@ mod tests {
 
     #[test]
     fn static_addresses_activate_on_simnet_alone_unless_overridden() {
-        for params in [MAINNET_PARAMS, TESTNET_PARAMS, DEVNET_PARAMS] {
+        for params in [MAINNET_PARAMS, TESTNET_PARAMS, TESTNET14_PARAMS, DEVNET_PARAMS] {
             assert_eq!(params.static_addresses_activation, ForkActivation::never());
         }
         assert_eq!(SIMNET_PARAMS.static_addresses_activation, ForkActivation::always());

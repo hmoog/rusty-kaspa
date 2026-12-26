@@ -1,6 +1,12 @@
 #[macro_use]
 mod macros;
+mod sphincs_plus;
+mod wots_c;
+
+pub use sphincs_plus::SphincsPlusParameterSet;
+
 use crate::MAX_SCRIPT_ELEMENT_SIZE;
+use crate::field::{Field, FieldOp};
 use crate::zk_precompiles::{parse_tag, verify_zk};
 use crate::{
     LOCK_TIME_THRESHOLD, MAX_TX_IN_SEQUENCE_NUM, NO_COST_OPCODE, SEQUENCE_LOCK_TIME_DISABLED, SEQUENCE_LOCK_TIME_MASK, ScriptSource,
@@ -9,7 +15,7 @@ use crate::{
 };
 use blake2b_simd::Params;
 use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-use kaspa_consensus_core::hashing::sighash::SigHashReusedValues;
+use kaspa_consensus_core::hashing::sighash::{SigHashReusedValues, calc_schnorr_signature_hash};
 use kaspa_consensus_core::hashing::sighash_type::SigHashType;
 use kaspa_consensus_core::mass::ScriptUnits;
 use kaspa_consensus_core::tx::{ScriptPublicKey, VerifiableTransaction};
@@ -32,6 +38,8 @@ pub const OP_DATA_MIN_VAL: u8 = self::codes::OpData1;
 pub const OP_DATA_MAX_VAL: u8 = self::codes::OpData75;
 /// Minus 1 value
 pub const OP_1_NEGATE_VAL: u8 = 0x81;
+// This charge is based on empirical WOTS+C verification and block pricing benchmarks.
+const WOTS_C_SCRIPT_UNITS: ScriptUnits = ScriptUnits(139_000);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum OpCond {
@@ -55,6 +63,7 @@ type OpCodeResult = Result<(), TxScriptError>;
 #[derive(Copy, Clone)]
 enum HashOpcodePricing {
     Blake2b,
+    Blake2s,
     Blake3,
     Sha256,
 }
@@ -63,6 +72,7 @@ impl HashOpcodePricing {
     const fn units_per_byte(self) -> u64 {
         match self {
             Self::Blake2b => 2,
+            Self::Blake2s => 4,
             Self::Blake3 => 1,
             Self::Sha256 => 1,
         }
@@ -71,6 +81,52 @@ impl HashOpcodePricing {
     fn script_units_for_data(self, data_len: usize) -> ScriptUnits {
         ScriptUnits((data_len as u64).saturating_mul(self.units_per_byte()))
     }
+
+    fn chain_step_units(self, input_len: usize) -> u64 {
+        let (block, padding, units_per_block) = match self {
+            Self::Blake2b => (128, 0, CHAIN_UNITS_PER_BLOCK[0]),
+            Self::Blake2s => (64, 0, CHAIN_UNITS_PER_BLOCK[1]),
+            Self::Blake3 => (64, 0, CHAIN_UNITS_PER_BLOCK[2]),
+            Self::Sha256 => (64, 9, CHAIN_UNITS_PER_BLOCK[3]),
+        };
+        ((input_len + padding).div_ceil(block).max(1) as u64).saturating_mul(units_per_block)
+    }
+
+    fn hash(self, parts: [&[u8]; 3]) -> Vec<u8> {
+        match self {
+            Self::Blake2b => {
+                let mut state = Params::new().hash_length(32).to_state();
+                parts.iter().for_each(|p| _ = state.update(p));
+                state.finalize().as_bytes().to_vec()
+            }
+            Self::Blake2s => {
+                let mut state = blake2::Blake2s256::new();
+                parts.iter().for_each(|p| state.update(p));
+                state.finalize().to_vec()
+            }
+            Self::Blake3 => {
+                let mut state = blake3::Hasher::new();
+                parts.iter().for_each(|p| _ = state.update(p));
+                state.finalize().as_bytes().to_vec()
+            }
+            Self::Sha256 => {
+                let mut state = Sha256::new();
+                parts.iter().for_each(|p| state.update(p));
+                state.finalize().to_vec()
+            }
+        }
+    }
+}
+
+const CHAIN_UNITS_PER_BLOCK: [u64; 4] = [1200, 900, 800, 1100];
+
+fn field_op<T: VerifiableTransaction, Reused: SigHashReusedValues>(vm: &mut TxScriptEngine<T, Reused>, op: FieldOp) -> OpCodeResult {
+    let [a, b] = vm.dstack.pop_raw()?;
+    let mut field = vm.field.take().ok_or_else(|| TxScriptError::InvalidState("no field defined".to_string()))?;
+    vm.consume_script_units(ScriptUnits(field.units(op, a.len().max(b.len()))?))?;
+    let out = field.apply(op, &a, &b)?;
+    vm.field = Some(field);
+    vm.dstack.push(out.into())
 }
 
 pub(crate) struct OpCode<const CODE: u8> {
@@ -1506,7 +1562,61 @@ opcode_list! {
 
     }
 
-    opcode OpAuthClaimCount<0xdb, 1>(self, vm) {
+    // Pop order is tag, public key, 32-byte message hash, signature.
+    // Verify using pure SLH-DSA with an empty context.
+    opcode OpSphincs<0xdb, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        let [tag]: [i64; 1] = vm.dstack.pop_items()?;
+        let parameter_set = SphincsPlusParameterSet::try_from(tag)?;
+        let [signature, msg_hash, pubkey] = vm.dstack.pop_raw()?;
+        let msg_hash: &[u8; 32] = msg_hash.as_slice().try_into()
+            .map_err(|_| TxScriptError::InvalidState("message hash must be 32 bytes".to_string()))?;
+        vm.consume_script_units(parameter_set.script_units())?;
+        let is_valid = parameter_set.verify(&pubkey, msg_hash, &signature)?;
+        vm.dstack.push_item(is_valid)
+    }
+
+    // Consume the raw one-byte flag and push the current input's OpCheckSig digest.
+    opcode OpSigHash<0xdc, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        let ScriptSource::TxInput { tx, idx, .. } = vm.script_source else {
+            return Err(TxScriptError::NotATransactionInput);
+        };
+        let [flag] = vm.dstack.pop_raw()?;
+        let &[flag_byte] = flag.as_slice() else {
+            return Err(TxScriptError::InvalidSigHashTypeLength(flag.len()));
+        };
+        let hash_type = SigHashType::from_u8(flag_byte).map_err(|_| TxScriptError::InvalidSigHashType(flag_byte))?;
+        let hash = calc_schnorr_signature_hash(tx, idx, hash_type, vm.reused_values);
+        vm.dstack.push_item(hash)
+    }
+
+    opcode OpWotsC<0xdd, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        // Tag 0 selects w = 32, the only parameter set currently supported.
+        // The tag lets us add more parameter sets in the future.
+        let [tag]: [i64; 1] = vm.dstack.pop_items()?;
+        if tag != 0 {
+            return Err(TxScriptError::InvalidWotsCParameterSet(tag));
+        }
+        let [signature, msg_hash, pubkey] = vm.dstack.pop_raw()?;
+        let msg_hash = msg_hash.as_slice().try_into()
+            .map_err(|_| TxScriptError::InvalidState("message hash must be 32 bytes".to_string()))?;
+        let pubkey = pubkey.as_slice().try_into()
+            .map_err(|_| TxScriptError::InvalidWotsCPublicKeyLength(pubkey.len()))?;
+        let signature = signature.as_slice().try_into()
+            .map_err(|_| TxScriptError::InvalidWotsCSignatureLength(signature.len()))?;
+        vm.consume_script_units(WOTS_C_SCRIPT_UNITS)?;
+        vm.dstack.push_item(wots_c::verify(msg_hash, pubkey, signature))
+    }
+
+    opcode OpAuthClaimCount<0xde, 1>(self, vm) {
         match vm.script_source {
             ScriptSource::TxInput{tx, ..} => {
                 if tx.tx().version < TX_VERSION_STATIC_ADDRESSES {
@@ -1526,7 +1636,7 @@ opcode_list! {
 
     }
 
-    opcode OpAuthClaimIdx<0xdc, 1>(self, vm) {
+    opcode OpAuthClaimIdx<0xdf, 1>(self, vm) {
         match vm.script_source {
             ScriptSource::TxInput{tx, ..} => {
                 if tx.tx().version < TX_VERSION_STATIC_ADDRESSES {
@@ -1545,15 +1655,108 @@ opcode_list! {
 
     }
 
-    opcode OpUnknown221<0xdd, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown222<0xde, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown223<0xdf, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown224<0xe0, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown225<0xe1, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown226<0xe2, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown227<0xe3, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown228<0xe4, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-    opcode OpUnknown229<0xe5, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
+    opcode OpBlake2s<0xe0, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        let [data] = vm.dstack.pop_raw()?;
+        vm.consume_script_units(HashOpcodePricing::Blake2s.script_units_for_data(data.len()))?;
+        vm.dstack.push(<blake2::Blake2s256 as blake2::Digest>::digest(&data).as_slice().into())
+    }
+
+    opcode OpFieldAdd<0xe1, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        field_op(vm, FieldOp::Add)
+    }
+
+    opcode OpFieldSub<0xe2, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        field_op(vm, FieldOp::Sub)
+    }
+
+    opcode OpFieldMul<0xe3, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        field_op(vm, FieldOp::Mul)
+    }
+
+    opcode OpMerkleFold<0xe4, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        let [index, steps, tag]: [i64; 3] = vm.dstack.pop_items()?;
+        let [prefix, x, data] = vm.dstack.pop_raw()?;
+        let fail = |reason: String| Err(TxScriptError::InvalidState(reason));
+        let hash = match tag {
+            0 => HashOpcodePricing::Blake2b,
+            1 => HashOpcodePricing::Blake2s,
+            2 => HashOpcodePricing::Blake3,
+            3 => HashOpcodePricing::Sha256,
+            _ => return fail(format!("unknown hash chain tag {tag}")),
+        };
+        let n = x.len();
+        if !(1..=32).contains(&n) {
+            return fail(format!("hash chain value of {n} bytes, expected 1 to 32"));
+        }
+        let (Ok(index), Ok(steps)) = (u64::try_from(index), usize::try_from(steps)) else {
+            return fail(format!("negative hash chain index {index} or length {steps}"));
+        };
+        let tree = !data.is_empty();
+        if tree && data.len() != steps.saturating_mul(n) {
+            return fail(format!("{} bytes of siblings for {steps} steps of {n} bytes", data.len()));
+        }
+        if !prefix.is_empty() {
+            let (need, fits) = if tree {
+                (8, index <= u32::MAX as u64 && steps <= u32::MAX as usize)
+            } else {
+                (4, index.saturating_add(steps as u64) <= 1 << 32)
+            };
+            if prefix.len() < need || !fits {
+                return fail(format!("hash chain prefix of {} bytes cannot hold addresses from {index} over {steps} steps", prefix.len()));
+            }
+        }
+        let input_len = prefix.len() + if tree { 2 * n } else { n };
+        vm.consume_script_units(ScriptUnits(hash.chain_step_units(input_len).saturating_mul(steps as u64)))?;
+        let mut prefix = prefix.to_vec();
+        let mut x = x.to_vec();
+        let p = prefix.len();
+        for k in 0..steps {
+            let digest = if tree {
+                if p > 0 {
+                    prefix[p - 8..p - 4].copy_from_slice(&(k as u32 + 1).to_be_bytes());
+                    prefix[p - 4..].copy_from_slice(&(index.checked_shr(k as u32 + 1).unwrap_or(0) as u32).to_be_bytes());
+                }
+                let sibling = &data[k * n..(k + 1) * n];
+                if k < 64 && (index >> k) & 1 == 1 {
+                    hash.hash([&prefix, sibling, &x])
+                } else {
+                    hash.hash([&prefix, &x, sibling])
+                }
+            } else {
+                if p > 0 {
+                    prefix[p - 4..].copy_from_slice(&((index + k as u64) as u32).to_be_bytes());
+                }
+                hash.hash([&prefix, &x, &[]])
+            };
+            x = digest[..n].to_vec();
+        }
+        vm.dstack.push(x.into())
+    }
+    opcode OpFieldDefine<0xe5, 1>(self, vm) {
+        if !vm.pq_opcodes_enabled {
+            return Err(TxScriptError::InvalidOpcode(format!("{self:?}")));
+        }
+        let [p, levels] = vm.dstack.pop_raw()?;
+        vm.consume_script_units(ScriptUnits(Field::define_units(&p, levels.len())))?;
+        vm.field = Some(Field::define(&p, &levels)?);
+        Ok(())
+    }
+
     opcode OpUnknown230<0xe6, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpUnknown231<0xe7, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpUnknown232<0xe8, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
@@ -1581,18 +1784,6 @@ opcode_list! {
     opcode OpPubKeyHash<0xfd, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpPubKey<0xfe, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
     opcode OpInvalidOpCode<0xff, 1>(self, vm) Err(TxScriptError::InvalidOpcode(format!("{self:?}")))
-}
-
-// converts an opcode from the list of Op0 to Op16 to its associated value
-#[allow(clippy::borrowed_box)]
-pub fn to_small_int<T: VerifiableTransaction, Reused: SigHashReusedValues>(opcode: &Box<dyn OpCodeImplementation<T, Reused>>) -> u8 {
-    let value = opcode.value();
-    if value == codes::OpFalse {
-        return 0;
-    }
-
-    assert!((codes::OpTrue..codes::Op16).contains(&value), "expected op codes between from the list of Op0 to Op16");
-    value - (codes::OpTrue - 1)
 }
 
 #[cfg(test)]
@@ -1733,15 +1924,15 @@ mod test {
     fn test_opcode_invalid() {
         let tests: Vec<Box<dyn OpCodeImplementation<PopulatedTransaction, SigHashReusedValuesUnsync>>> = vec![
             opcodes::OpUnknown202::empty().expect("Should accept empty"),
-            opcodes::OpUnknown221::empty().expect("Should accept empty"),
-            opcodes::OpUnknown222::empty().expect("Should accept empty"),
-            opcodes::OpUnknown223::empty().expect("Should accept empty"),
-            opcodes::OpUnknown224::empty().expect("Should accept empty"),
-            opcodes::OpUnknown225::empty().expect("Should accept empty"),
-            opcodes::OpUnknown226::empty().expect("Should accept empty"),
-            opcodes::OpUnknown227::empty().expect("Should accept empty"),
-            opcodes::OpUnknown228::empty().expect("Should accept empty"),
-            opcodes::OpUnknown229::empty().expect("Should accept empty"),
+            opcodes::OpSphincs::empty().expect("Should accept empty"),
+            opcodes::OpSigHash::empty().expect("Should accept empty"),
+            opcodes::OpWotsC::empty().expect("Should accept empty"),
+            opcodes::OpBlake2s::empty().expect("Should accept empty"),
+            opcodes::OpFieldAdd::empty().expect("Should accept empty"),
+            opcodes::OpFieldSub::empty().expect("Should accept empty"),
+            opcodes::OpFieldMul::empty().expect("Should accept empty"),
+            opcodes::OpMerkleFold::empty().expect("Should accept empty"),
+            opcodes::OpFieldDefine::empty().expect("Should accept empty"),
             opcodes::OpUnknown230::empty().expect("Should accept empty"),
             opcodes::OpUnknown231::empty().expect("Should accept empty"),
             opcodes::OpUnknown232::empty().expect("Should accept empty"),

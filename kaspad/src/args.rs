@@ -183,6 +183,10 @@ impl Args {
         #[cfg(feature = "devnet-prealloc")]
         if let Some(num_prealloc_utxos) = self.num_prealloc_utxos {
             config.initial_utxo_set = Arc::new(self.generate_prealloc_utxos(num_prealloc_utxos));
+            // Consensus, the database check, RPC and IBD must all use the same funded genesis.
+            if !config.initial_utxo_set.is_empty() {
+                kaspa_consensus::consensus::factory::set_genesis_utxo_commitment_from_config(config);
+            }
         }
     }
 
@@ -310,7 +314,7 @@ pub fn cli() -> Command {
                 .value_name("IP[:PORT]")
                 .require_equals(true)
                 .value_parser(clap::value_parser!(ContextualNetAddress))
-                .help("Add an interface:port to listen for connections (default all interfaces port: 16111, testnet: 16211)."),
+                .help("Add an interface:port to listen for connections (default all interfaces port: 16111, testnet-10: 16211, testnet-14: 16811)."),
         )
         .arg(
             Arg::new("outpeers")
@@ -375,7 +379,7 @@ Setting to 0 prevents the preallocation and sets the maximum to {}, leading to 0
                 .value_name("netsuffix")
                 .require_equals(true)
                 .value_parser(clap::value_parser!(u32))
-                .help("Testnet network suffix number"),
+                .help("Testnet network suffix number (10 by default, or 14)"),
         )
         .arg(arg!(--devnet "Use the development test network").env("KASPAD_DEVNET"))
         .arg(arg!(--simnet "Use the simulation test network").env("KASPAD_SIMNET"))

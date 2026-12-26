@@ -114,10 +114,10 @@ impl Display for Prefix {
     }
 }
 
-impl TryFrom<&str> for Prefix {
-    type Error = AddressError;
+impl str::FromStr for Prefix {
+    type Err = AddressError;
 
-    fn try_from(prefix: &str) -> Result<Self, Self::Error> {
+    fn from_str(prefix: &str) -> Result<Self, Self::Err> {
         match prefix {
             "kaspa" => Ok(Prefix::Mainnet),
             "kaspatest" => Ok(Prefix::Testnet),
@@ -132,11 +132,11 @@ impl TryFrom<&str> for Prefix {
     }
 }
 
-impl str::FromStr for Prefix {
-    type Err = AddressError;
+impl TryFrom<&str> for Prefix {
+    type Error = AddressError;
 
-    fn from_str(prefix: &str) -> Result<Self, Self::Err> {
-        prefix.try_into()
+    fn try_from(prefix: &str) -> Result<Self, Self::Error> {
+        prefix.parse()
     }
 }
 
@@ -157,10 +157,10 @@ pub enum Version {
     ScriptHash = 8,
 }
 
-impl TryFrom<&str> for Version {
-    type Error = AddressError;
+impl str::FromStr for Version {
+    type Err = AddressError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "PubKey" => Ok(Version::PubKey),
             "PubKeyECDSA" => Ok(Version::PubKeyECDSA),
@@ -170,11 +170,11 @@ impl TryFrom<&str> for Version {
     }
 }
 
-impl str::FromStr for Version {
-    type Err = AddressError;
+impl TryFrom<&str> for Version {
+    type Error = AddressError;
 
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        value.try_into()
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 
@@ -325,22 +325,22 @@ impl TryFrom<String> for Address {
     }
 }
 
-impl TryFrom<&str> for Address {
-    type Error = AddressError;
+impl str::FromStr for Address {
+    type Err = AddressError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.split_once(':') {
-            Some((prefix, payload)) => Self::decode_payload(prefix.try_into()?, payload),
+            Some((prefix, payload)) => Self::decode_payload(prefix.parse()?, payload),
             None => Err(AddressError::MissingPrefix),
         }
     }
 }
 
-impl str::FromStr for Address {
-    type Err = AddressError;
+impl TryFrom<&str> for Address {
+    type Error = AddressError;
 
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        value.try_into()
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 
