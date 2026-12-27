@@ -189,27 +189,16 @@ impl VirtualStateProcessor {
 
     /// Returns the static addresses claimed by the transactions that the mergeset of a chain block accepted.
     fn claimed_static_addresses(&self, accepting_block: Hash) -> UtxoInquirerResult<HashSet<Hash>> {
-        let mut claimed = HashSet::new();
         // No transaction claims a static address on a network that never activates them
         if self.transaction_validator.static_addresses_activation == ForkActivation::never() {
-            return Ok(claimed);
+            return Ok(HashSet::new());
         }
         let acceptance_data = self
             .acceptance_data_store
             .get(accepting_block)
             .map_err(|_| UtxoInquirerError::MissingAcceptanceDataForChainBlock(accepting_block))?;
-        for mbad in acceptance_data.iter() {
-            let block_txs = self
-                .block_transactions_store
-                .get(mbad.block_hash)
-                .map_err(|_| UtxoInquirerError::MissingBlockFromBlockTxStore(mbad.block_hash))?;
-            for accepted in &mbad.accepted_transactions {
-                let idx = accepted.index_within_block as usize;
-                let tx = block_txs.get(idx).ok_or(UtxoInquirerError::MissingTransactionIndexOfBlock(idx, mbad.block_hash))?;
-                claimed.extend(tx.claimed_static_addresses());
-            }
-        }
-        Ok(claimed)
+        let txs = self.find_txs_from_acceptance_data(None, &acceptance_data)?;
+        Ok(txs.iter().flat_map(|tx| tx.claimed_static_addresses()).collect())
     }
 
     pub fn get_populated_transactions_by_block_acceptance_data(
