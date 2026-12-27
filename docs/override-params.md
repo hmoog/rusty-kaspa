@@ -61,8 +61,7 @@ If the file cannot be read or parsed, `kaspad` prints the error and exits.
     "lanes_per_block": 16,
     "gas_per_lane": 500000
   },
-  "crescendo_activation": 0,
-  "static_addresses_activation": 0
+  "crescendo_activation": 0
 }
 ```
 
