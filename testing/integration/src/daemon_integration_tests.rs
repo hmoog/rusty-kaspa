@@ -1456,17 +1456,11 @@ async fn daemon_banned_ip_inbound_rejection_test() {
     kaspad2.shutdown();
 }
 
-/// Mines one block that pays to `pay_address`
-async fn mine_one(client: &GrpcClient, pay_address: &Address) {
-    let template = client.get_block_template(pay_address.clone(), vec![]).await.unwrap();
-    client.submit_block(template.block, false).await.unwrap();
-}
-
 /// Mines blocks that pay to `pay_address` until the node lists `outpoint` among the unspent outputs of that address,
 /// and returns the entry of the output
 async fn mine_until_unspent(client: &GrpcClient, pay_address: &Address, outpoint: TransactionOutpoint) -> UtxoEntry {
     for _ in 0..20 {
-        mine_one(client, pay_address).await;
+        mine_block(pay_address.clone(), client, &[]).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         let utxos = client.get_utxos_by_addresses(vec![pay_address.clone()]).await.unwrap();
         if let Some(utxo) = utxos.into_iter().find(|utxo| TransactionOutpoint::from(utxo.outpoint) == outpoint) {
@@ -1484,7 +1478,7 @@ async fn mine_until_carried_by(
     carrier: Option<TransactionOutpoint>,
 ) {
     for _ in 0..20 {
-        mine_one(client, pay_address).await;
+        mine_block(pay_address.clone(), client, &[]).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         let resolved = client.resolve_static_address(static_address).await.unwrap();
         if resolved.map(|entry| TransactionOutpoint::from(entry.outpoint)) == carrier {
@@ -1568,16 +1562,12 @@ async fn daemon_static_address_sync(network_args: Args, network_params: Params) 
     let coinbase_maturity = params.coinbase_maturity();
     let initial_blocks = 3 * coinbase_maturity;
     for _ in 0..initial_blocks {
-        mine_one(&rpc_client1, &miner_address).await;
+        mine_block(miner_address.clone(), &rpc_client1, &[]).await;
     }
-    let mined_check = rpc_client1.clone();
     wait_for(
         50,
         40,
-        move || {
-            let client = mined_check.clone();
-            Box::pin(async move { client.get_server_info().await.unwrap().virtual_daa_score >= initial_blocks })
-        },
+        || async { rpc_client1.get_server_info().await.unwrap().virtual_daa_score >= initial_blocks },
         "the node did not reach the initial DAA score",
     )
     .await;
@@ -1631,7 +1621,7 @@ async fn daemon_static_address_sync(network_args: Args, network_params: Params) 
     let carried_daa_score = rpc_client1.get_server_info().await.unwrap().virtual_daa_score;
     let mut pruning_point_daa_score = 0;
     for _ in 0..2 * params.pruning_depth() + params.finality_depth() {
-        mine_one(&rpc_client1, &miner_address).await;
+        mine_block(miner_address.clone(), &rpc_client1, &[]).await;
         let pruning_point = rpc_client1.get_block_dag_info().await.unwrap().pruning_point_hash;
         if pruning_point != params.genesis.hash {
             pruning_point_daa_score = rpc_client1.get_block(pruning_point, false).await.unwrap().header.daa_score;
@@ -1645,26 +1635,11 @@ async fn daemon_static_address_sync(network_args: Args, network_params: Params) 
     let mut kaspad2 = Daemon::new_random_with_args(args, total_fd_limit);
     let rpc_client2 = kaspad2.start().await;
     rpc_client2.add_peer(format!("127.0.0.1:{}", kaspad1.p2p_port).try_into().unwrap(), true).await.unwrap();
-    let check_client = rpc_client2.clone();
-    wait_for(
-        50,
-        40,
-        move || {
-            let client = check_client.clone();
-            Box::pin(async move { client.get_connected_peer_info().await.unwrap().peer_info.len() == 1 })
-        },
-        "the nodes did not connect to each other",
-    )
-    .await;
-    let sync_check = rpc_client2.clone();
     let target_daa_score = rpc_client1.get_server_info().await.unwrap().virtual_daa_score;
     wait_for(
         100,
         600,
-        move || {
-            let client = sync_check.clone();
-            Box::pin(async move { client.get_server_info().await.unwrap().virtual_daa_score >= target_daa_score })
-        },
+        || async { rpc_client2.get_server_info().await.unwrap().virtual_daa_score >= target_daa_score },
         "the second node did not complete IBD",
     )
     .await;

@@ -1223,20 +1223,16 @@ version = 1
         // A claim has the tag `2` in place of `1` and ends with its address key
         let binding = CovenantBinding { authorizing_input: 3, covenant_id, address_key: Some(address_key) };
         let claim = TransactionOutput::with_covenant(7, script_public_key.clone(), Some(binding));
-        let mut expected = keyless(Some((3, covenant_id)));
-        let tag = expected.len() - borsh::to_vec(&(3u16, covenant_id)).unwrap().len() - 1;
-        assert_eq!(expected[tag], 1);
-        expected[tag] = 2;
-        expected.extend(borsh::to_vec(&address_key).unwrap());
-        assert_eq!(borsh::to_vec(&claim).unwrap(), expected);
+        let tagged = |tag: u8| borsh::to_vec(&(7u64, &script_public_key, tag, 3u16, covenant_id, address_key)).unwrap();
+        assert_eq!(tagged(1), keyless(Some((3, covenant_id))).into_iter().chain(address_key.as_bytes()).collect::<Vec<_>>());
+        assert_eq!(borsh::to_vec(&claim).unwrap(), tagged(2));
 
         for output in [plain, bound, claim] {
             let bytes = borsh::to_vec(&output).unwrap();
             assert_eq!(TransactionOutput::try_from_slice(&bytes).unwrap(), output);
         }
 
-        expected[tag] = 3;
-        assert!(TransactionOutput::try_from_slice(&expected).is_err());
+        assert!(TransactionOutput::try_from_slice(&tagged(3)).is_err());
     }
 
     #[test]
