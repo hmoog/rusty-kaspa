@@ -257,7 +257,7 @@ impl MassCalculator {
             false,
             inputs.iter().map(|entry| entry.into()),
             outputs.iter().map(|out| {
-                // An output continues a static address that the entry of its authorizing input carries
+                // An output carries a static address if it claims one, or continues one that its authorizing input carries
                 let authorizing_entry =
                     out.covenant.and_then(|binding| inputs.get(binding.authorizing_input as usize)).map(UtxoEntry::from);
                 UtxoCell::from_output(out, out.covenant.is_some_and(|binding| binding.is_static_address(authorizing_entry.as_ref())))

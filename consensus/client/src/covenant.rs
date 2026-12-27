@@ -150,7 +150,7 @@ impl TryCastFromJs for CovenantBinding {
             let Some(object) = Object::try_from(value.as_ref()) else { return Err(Self::Error::NotAnObject) };
             let authorizing_input = object.get_u16("authorizingInput")?;
             let covenant_id = object.get_value("covenantId")?.try_into_owned()?;
-            // The JSON of a binding without an address key has `null` in the field
+            // The serde JSON of a binding without an address key has `null` in the field
             let address_key = object.try_get_value("addressKey")?.filter(|v| !v.is_null()).map(|v| v.try_into_owned()).transpose()?;
             Ok(CovenantBinding::with_address_key(authorizing_input, covenant_id, address_key))
         })

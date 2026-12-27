@@ -266,6 +266,7 @@ pub struct OverrideParams {
 
     /// Activation DAA score for the post-quantum signature opcodes and QuHash
     pub pq_activation: Option<ForkActivation>,
+
     /// Static addresses activation DAA score
     pub static_addresses_activation: Option<ForkActivation>,
 }
@@ -367,6 +368,7 @@ pub struct Params {
 
     /// Activation DAA score for the post-quantum signature opcodes and QuHash
     pub pq_activation: ForkActivation,
+
     /// Static addresses activation DAA score
     pub static_addresses_activation: ForkActivation,
 }
@@ -671,6 +673,7 @@ pub const MAINNET_PARAMS: Params = Params {
 
     // Resolve all TODO(PQ) and TODO(QuHash) items before scheduling mainnet activation.
     pq_activation: ForkActivation::never(),
+
     static_addresses_activation: ForkActivation::never(),
 };
 

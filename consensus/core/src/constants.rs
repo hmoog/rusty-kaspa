@@ -20,8 +20,9 @@ pub const TX_VERSION_TOCCATA: u16 = 1;
 
 /// The transaction version in which an output can claim a static address.
 ///
-/// Main change enabled relative to [`TX_VERSION_TOCCATA`] (1):
-/// - the address key of an output covenant binding.
+/// Main changes enabled relative to [`TX_VERSION_TOCCATA`] (1):
+/// - the address key of an output covenant binding,
+/// - the opcodes that read the claims an input authorizes.
 pub const TX_VERSION_STATIC_ADDRESSES: u16 = 2;
 
 pub const LOCK_TIME_THRESHOLD: u64 = 500_000_000_000;

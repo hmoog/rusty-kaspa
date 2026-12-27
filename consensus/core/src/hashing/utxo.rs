@@ -4,13 +4,13 @@ use kaspa_hashes::HasherBase;
 
 pub(crate) enum CovenantIdEncoding {
     /// To preserve MuHash commitments from before covenants, an absent ID added
-    /// no bytes. A present ID occupies the final 32 bytes of the record, and a
-    /// static address is followed by one more byte.
+    /// no bytes. A present ID occupies the final 32 bytes of the record.
+    /// A static address is the exception: one more byte follows its ID.
     Legacy,
-    /// QuHash starts a new commitment, so it can encode `None` as `0`,
-    /// `Some(id)` as `1` followed by the ID and a static address as `2`
-    /// followed by the ID. The tag keeps the field boundary unambiguous if
-    /// more fields are appended later.
+    /// QuHash starts a new commitment, so it can encode `None` as `0` and
+    /// `Some(id)` as `1` followed by the ID. The tag keeps the field boundary
+    /// unambiguous if more fields are appended later.
+    /// A static address has the tag `2` in place of `1`.
     Tagged,
 }
 
