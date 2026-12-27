@@ -345,7 +345,7 @@ impl VirtualStores {
         Self {
             state,
             utxo_set: DbUtxoSetStore::new(db.clone(), utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxoset.into())
-                .with_static_addresses(utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxosetStaticAddresses.into()),
+                .with_static_addresses(CachePolicy::Count(1024), DatabaseStorePrefixes::VirtualUtxosetStaticAddresses.into()),
             spend_set: SpendSetStore::new(db),
         }
     }
