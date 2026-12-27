@@ -161,11 +161,11 @@ mod tests {
 
             // 2. Compute the maximum pre-virtual valid coinbase transaction size from Params and constants.
             //    Before virtual validation (which only determines qualification for the virtual chain),
-            //    a version 1 coinbase transaction may have:
+            //    a version 2 coinbase transaction may have:
             //    - No inputs (coinbase rule: 0 inputs)
             //    - Up to K + 2 outputs (checked in check_coinbase_in_isolation)
             //    - Up to coinbase_payload_script_public_key_max_len bytes script per output (150 bytes)
-            //    - A covenant binding on every output in version 1 (authorizing_input: u16 + covenant_id: Hash)
+            //    - A claim on every output in version 2 (authorizing_input: u16 + covenant_id: Hash + address_key: Hash)
             //    - An arbitrary u64 lock time (finality succeeds with 0 inputs)
             //    - Up to max_coinbase_payload_len bytes payload (204 bytes)
             //    - Zero gas, zero storage mass, and SUBNETWORK_ID_COINBASE.
@@ -177,7 +177,8 @@ mod tests {
                 + 8 // ScriptPublicKey length (u64)
                 + params.coinbase_payload_script_public_key_max_len as usize // 150 bytes
                 + 2 // covenant authorizing_input (u16)
-                + HASH_SIZE; // covenant_id (32 bytes)
+                + HASH_SIZE // covenant_id (32 bytes)
+                + HASH_SIZE; // covenant address_key (32 bytes)
 
             let coinbase_tx_fixed_size = 2 // version (u16)
                 + 8 // inputs count (u64)
@@ -192,14 +193,14 @@ mod tests {
             // Construct the maximal valid coinbase transaction to verify the analytical calculation
             // and determine its Protobuf wire encoding size.
             let max_coinbase_tx = Transaction::new(
-                1,
+                2,
                 vec![],
                 (0..max_coinbase_outputs)
                     .map(|_| {
                         TransactionOutput::with_covenant(
                             u64::MAX,
                             ScriptPublicKey::from_vec(0, vec![0u8; params.coinbase_payload_script_public_key_max_len as usize]),
-                            Some(CovenantBinding::new(u16::MAX, Hash::from_bytes([0xff; 32]))),
+                            Some(CovenantBinding::claim(u16::MAX, Hash::from_bytes([0xff; 32]), Hash::from_bytes([0xee; 32]))),
                         )
                     })
                     .collect(),

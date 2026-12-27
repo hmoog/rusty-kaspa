@@ -881,3 +881,32 @@ pub struct AccountsCommitRevealRequest {
 pub struct AccountsCommitRevealResponse {
     pub transaction_ids: Vec<TransactionId>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The wallet API entry keeps the mark of a static address both ways and through its Borsh form, and reads JSON
+    /// without the field as not marked.
+    #[test]
+    fn utxo_entry_wrapper_keeps_the_static_address_mark() {
+        let entry = UtxoEntry {
+            address: None,
+            outpoint: TransactionOutpoint::new(Hash::from_bytes([1; 32]), 0),
+            amount: 1000,
+            script_public_key: ScriptPublicKey::default(),
+            block_daa_score: 5,
+            is_coinbase: false,
+            covenant_id: Some(Hash::from_bytes([7; 32])),
+            is_static_address: true,
+        };
+        let wrapper = UtxoEntryWrapper::from(entry);
+        assert!(wrapper.is_static_address);
+        assert!(UtxoEntry::from(wrapper.clone()).is_static_address);
+        assert!(UtxoEntryWrapper::try_from_slice(&borsh::to_vec(&wrapper).unwrap()).unwrap().is_static_address);
+
+        let mut json = serde_json::to_value(&wrapper).unwrap();
+        json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
+        assert!(!serde_json::from_value::<UtxoEntryWrapper>(json).unwrap().is_static_address);
+    }
+}

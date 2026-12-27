@@ -3339,7 +3339,7 @@ async fn static_address_activation_in_merged_block_test() {
     let claim_tx = claim_tx.tx.unwrap_or_clone();
     let claim_outpoint = TransactionOutpoint::new(claim_tx.id(), 0);
 
-    // A block on block 230 merges the old blocks, which lie within its window: with them its DAA score is at the
+    // A block on block 230 merges the old blocks, which lie within its window: with them its DAA score is past the
     // activation, and the claim in it is valid. The virtual block merges that block from the tip of the chain, where
     // the old blocks lie below the window, and accepts the claim.
     let claim_block = Hash::from(2000u64);
