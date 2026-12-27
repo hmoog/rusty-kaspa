@@ -1975,6 +1975,12 @@ fn conversions_keep_the_static_address_mark() {
     assert_eq!(UtxoEntry::from(rpc_entry.clone()), entry);
     assert_eq!(UtxoEntry::try_from(RpcOptionalUtxoEntry::from(entry.clone())).unwrap(), entry);
 
+    // A mark without a covenant id is dropped
+    let unbound = RpcUtxoEntry { covenant_id: None, ..rpc_entry.clone() };
+    assert!(!UtxoEntry::from(unbound).is_static_address);
+    let unbound = RpcOptionalUtxoEntry { covenant_id: None, ..RpcOptionalUtxoEntry::from(entry.clone()) };
+    assert!(!UtxoEntry::try_from(unbound).unwrap().is_static_address);
+
     let outpoint = RpcTransactionOutpoint { transaction_id: covenant_id, index: 0 };
     let response = RpcUtxosByAddressesEntry { address: None, outpoint, utxo_entry: rpc_entry };
     assert!(kaspa_consensus_client::UtxoEntry::from(response).is_static_address);

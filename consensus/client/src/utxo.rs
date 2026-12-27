@@ -146,7 +146,7 @@ impl From<&UtxoEntry> for cctx::UtxoEntry {
             block_daa_score: utxo.block_daa_score,
             is_coinbase: utxo.is_coinbase,
             covenant_id: utxo.covenant_id,
-            is_static_address: utxo.is_static_address,
+            is_static_address: utxo.is_static_address && utxo.covenant_id.is_some(),
         }
         // value.entry.clone()
     }
@@ -587,6 +587,11 @@ mod tests {
             let reference = UtxoEntryReference::try_owned_from(object).expect("try_cast_from should accept isStaticAddress");
             assert!(reference.as_ref().is_static_address);
         }
+
+        // The consensus entry of an entry that has the mark and no covenant id is not marked
+        assert!(cctx::UtxoEntry::from(&utxo).is_static_address);
+        utxo.covenant_id = None;
+        assert!(!cctx::UtxoEntry::from(&utxo).is_static_address);
     }
 
     #[wasm_bindgen_test]

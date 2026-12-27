@@ -81,7 +81,7 @@ impl TryFrom<RpcOptionalUtxoEntry> for UtxoEntry {
                 .is_coinbase
                 .ok_or(RpcError::MissingRpcFieldError("RpcUtxoEntry".to_string(), "is_coinbase".to_string()))?,
             covenant_id: entry.covenant_id,
-            is_static_address: entry.is_static_address,
+            is_static_address: entry.is_static_address && entry.covenant_id.is_some(),
         })
     }
 }
