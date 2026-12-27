@@ -209,11 +209,10 @@ impl DbUtxoSetStore {
     }
 
     pub fn clear(&mut self) -> Result<(), StoreError> {
-        self.access.delete_all(DirectDbWriter::new(&self.db))?;
         if let Some(index) = &self.static_addresses {
             index.delete_all(DirectDbWriter::new(&self.db))?;
         }
-        Ok(())
+        self.access.delete_all(DirectDbWriter::new(&self.db))
     }
 
     /// Write directly from an iterator and do not cache any data. NOTE: this action also clears the cache

@@ -28,6 +28,7 @@ impl TransactionValidator {
         ctx_daa_score: u64,
         ctx_block_time: u64,
     ) -> TxResult<()> {
+        self.check_transaction_version(tx, ctx_daa_score)?;
         self.validate_tx_in_header_context(
             tx,
             match Self::get_lock_time_type(tx) {
@@ -35,18 +36,11 @@ impl TransactionValidator {
                 LockTimeType::DaaScore => LockTimeArg::DaaScore(ctx_daa_score),
                 LockTimeType::Time => LockTimeArg::MedianTime(ctx_block_time),
             },
-            ctx_daa_score,
         )
     }
 
-    pub(crate) fn validate_tx_in_header_context(
-        &self,
-        tx: &Transaction,
-        lock_time_arg: LockTimeArg,
-        block_daa_score: u64,
-    ) -> TxResult<()> {
-        self.check_tx_is_finalized(tx, lock_time_arg)?;
-        self.check_transaction_version(tx, block_daa_score)
+    pub(crate) fn validate_tx_in_header_context(&self, tx: &Transaction, lock_time_arg: LockTimeArg) -> TxResult<()> {
+        self.check_tx_is_finalized(tx, lock_time_arg)
     }
 
     pub(crate) fn get_lock_time_type(tx: &Transaction) -> LockTimeType {
