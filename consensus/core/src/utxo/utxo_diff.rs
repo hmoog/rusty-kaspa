@@ -707,7 +707,17 @@ mod tests {
         let mut collection = UtxoCollection::from_iter([(outpoint(1), marked(1))]);
         assert_eq!(collection.insert(outpoint(1), ordinary.clone()), Some(marked(1)));
         assert_eq!(collection.resolve_static_address(&covenant_id), None);
-        assert_eq!(collection.insert(outpoint(1), marked(2)), Some(ordinary));
+        assert_eq!(collection.insert(outpoint(1), marked(2)), Some(ordinary.clone()));
         assert_eq!(collection.resolve_static_address(&covenant_id), Some(outpoint(1)));
+
+        // The estimated size of a diff counts an address next to the entry that carries it
+        #[cfg(feature = "mem_size")]
+        {
+            let estimate = |entry: UtxoEntry| {
+                UtxoDiff::new(UtxoCollection::from_iter([(outpoint(1), entry)]), UtxoCollection::default()).estimate_mem_bytes()
+            };
+            let address_size = size_of::<Hash>() + size_of::<TransactionOutpoint>();
+            assert_eq!(estimate(marked(1)), estimate(ordinary) + address_size);
+        }
     }
 }

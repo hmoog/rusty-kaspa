@@ -890,7 +890,26 @@ mod tests {
     /// without the field as not marked.
     #[test]
     fn utxo_entry_wrapper_keeps_the_static_address_mark() {
-        let entry = UtxoEntry {
+        let wrapper = UtxoEntryWrapper::from(marked_entry());
+        assert!(wrapper.is_static_address);
+        assert!(UtxoEntry::from(wrapper.clone()).is_static_address);
+        assert!(UtxoEntryWrapper::try_from_slice(&borsh::to_vec(&wrapper).unwrap()).unwrap().is_static_address);
+
+        let mut json = serde_json::to_value(&wrapper).unwrap();
+        json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
+        assert!(!serde_json::from_value::<UtxoEntryWrapper>(json).unwrap().is_static_address);
+    }
+
+    /// The object the wallet API returns to JavaScript has the mark of a static address.
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn utxo_entry_wrapper_object_has_the_static_address_mark() {
+        let object = UtxoEntryWrapper::from(marked_entry()).to_js_object().unwrap();
+        assert_eq!(js_sys::Reflect::get(&object, &JsValue::from_str("isStaticAddress")).unwrap().as_bool(), Some(true));
+    }
+
+    fn marked_entry() -> UtxoEntry {
+        UtxoEntry {
             address: None,
             outpoint: TransactionOutpoint::new(Hash::from_bytes([1; 32]), 0),
             amount: 1000,
@@ -899,14 +918,6 @@ mod tests {
             is_coinbase: false,
             covenant_id: Some(Hash::from_bytes([7; 32])),
             is_static_address: true,
-        };
-        let wrapper = UtxoEntryWrapper::from(entry);
-        assert!(wrapper.is_static_address);
-        assert!(UtxoEntry::from(wrapper.clone()).is_static_address);
-        assert!(UtxoEntryWrapper::try_from_slice(&borsh::to_vec(&wrapper).unwrap()).unwrap().is_static_address);
-
-        let mut json = serde_json::to_value(&wrapper).unwrap();
-        json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
-        assert!(!serde_json::from_value::<UtxoEntryWrapper>(json).unwrap().is_static_address);
+        }
     }
 }

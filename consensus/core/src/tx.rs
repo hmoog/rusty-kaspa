@@ -1232,7 +1232,10 @@ version = 1
             assert_eq!(TransactionOutput::try_from_slice(&bytes).unwrap(), output);
         }
 
+        // No other tag is read, with or without the bytes of a key behind the covenant id
         assert!(TransactionOutput::try_from_slice(&tagged(3)).is_err());
+        let keyless_tagged_3 = borsh::to_vec(&(7u64, &script_public_key, 3u8, 3u16, covenant_id)).unwrap();
+        assert!(TransactionOutput::try_from_slice(&keyless_tagged_3).is_err());
     }
 
     #[test]
@@ -1328,7 +1331,7 @@ version = 1
     /// The entry of an output is marked if the output claims a static address or continues one.
     #[test]
     fn test_static_address_outputs() {
-        let [carried, parent, key] = [1, 2, 3].map(Hash::from_u64_word);
+        let [carried, parent, key, other] = [1, 2, 3, 4].map(Hash::from_u64_word);
         let claimed = hashing::covenant_id::static_address(parent, key);
         let spk = ScriptPublicKey::default();
         let tx = Transaction::new(
@@ -1338,10 +1341,11 @@ version = 1
                 TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(10), 1), vec![], 0, 0),
             ],
             vec![
-                TransactionOutput::with_covenant(1, spk.clone(), Some(CovenantBinding::new(0, carried))),
-                TransactionOutput::with_covenant(2, spk.clone(), Some(CovenantBinding::claim(1, parent, key))),
+                TransactionOutput::with_covenant(1, spk.clone(), Some(CovenantBinding::claim(1, parent, key))),
+                TransactionOutput::with_covenant(2, spk.clone(), Some(CovenantBinding::new(0, carried))),
                 TransactionOutput::with_covenant(3, spk.clone(), Some(CovenantBinding::new(1, parent))),
                 TransactionOutput::new(4, spk.clone()),
+                TransactionOutput::with_covenant(5, spk.clone(), Some(CovenantBinding::new(0, other))),
             ],
             0,
             SUBNETWORK_ID_NATIVE,
@@ -1354,10 +1358,12 @@ version = 1
         ];
         let tx = PopulatedTransaction::new(&tx, entries);
 
-        // The output that continues the carried address, the claim, the output that continues the ordinary
-        // covenant id, the output without a binding, and an index past the outputs
-        assert_eq!(tx.outputs()[1].covenant.unwrap().covenant_id, claimed);
-        assert_eq!([0, 1, 2, 3, 4].map(|index| tx.is_static_address_output(index)), [true, true, false, false, false]);
+        // The claim, the output that continues the address its authorizing input carries, the output that continues
+        // the ordinary covenant id, the output without a binding, the output that the carrying input authorizes under
+        // another covenant id, and an index past the outputs
+        assert_eq!(tx.outputs()[0].covenant.unwrap().covenant_id, claimed);
+        let marks = [0, 1, 2, 3, 4, 5].map(|index| tx.is_static_address_output(index));
+        assert_eq!(marks, [true, true, false, false, false, false]);
     }
 
     #[test]

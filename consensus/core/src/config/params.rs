@@ -912,6 +912,9 @@ mod tests {
 
         let overrides = serde_json::from_str::<OverrideParams>(r#"{"static_addresses_activation":5}"#).unwrap();
         assert_eq!(DEVNET_PARAMS.override_params(overrides).static_addresses_activation, ForkActivation::new(5));
+
+        // The overrides of a set of parameters have its activation
+        assert_eq!(OverrideParams::from(SIMNET_PARAMS).static_addresses_activation, Some(ForkActivation::always()));
     }
 
     #[test]

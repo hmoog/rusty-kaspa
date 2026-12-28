@@ -402,6 +402,11 @@ mod tests {
         let mut json = serde_json::to_value(ordinary).unwrap();
         json.as_object_mut().unwrap().remove("is_static_address").unwrap();
         assert_eq!(serde_json::from_value::<CompactUtxoEntry>(json).unwrap(), ordinary);
+
+        // Nor has an entry written with the field and without a covenant id
+        let mut json = serde_json::to_value(marked).unwrap();
+        json.as_object_mut().unwrap().remove("covenant_id").unwrap();
+        assert!(!serde_json::from_value::<CompactUtxoEntry>(json).unwrap().is_static_address);
     }
 
     #[test]

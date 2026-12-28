@@ -1613,6 +1613,33 @@ async fn daemon_static_address_sync(network_args: Args, network_params: Params) 
     assert_eq!(UtxoEntry::from(resolved.utxo_entry), carrier_entry);
     assert_eq!(resolved.address, Some(miner_address.clone()));
 
+    // A wRPC client resolves the address to the same output
+    let wrpc_client = kaspad1.client_manager().new_wrpc_client();
+    wrpc_client
+        .connect(Some(kaspa_wrpc_client::prelude::ConnectOptions { block_async_connect: true, ..Default::default() }))
+        .await
+        .unwrap();
+    let resolved = wrpc_client.resolve_static_address(static_address).await.unwrap().expect("the address is carried");
+    assert_eq!(TransactionOutpoint::from(resolved.outpoint), carrier_outpoint);
+    assert_eq!(UtxoEntry::from(resolved.utxo_entry), carrier_entry);
+    wrpc_client.disconnect().await.unwrap();
+
+    // The virtual chain lists the transaction that passed the address on with the entry it spent, which carried the address
+    let chain = rpc_client1.get_virtual_chain_from_block_v2(params.genesis.hash, None, None).await.unwrap();
+    let accepted_pass_tx = chain
+        .chain_block_accepted_transactions
+        .iter()
+        .flat_map(|chain_block| &chain_block.accepted_transactions)
+        .find(|tx| tx.verbose_data.as_ref().and_then(|verbose_data| verbose_data.transaction_id) == Some(pass_tx.id()))
+        .expect("a chain block accepted the transaction");
+    let spent_entry = accepted_pass_tx.inputs[0]
+        .verbose_data
+        .as_ref()
+        .and_then(|verbose_data| verbose_data.utxo_entry.as_ref())
+        .expect("the input is listed with the entry it spent");
+    assert_eq!(spent_entry.covenant_id, Some(static_address));
+    assert!(spent_entry.is_static_address);
+
     let second_claim_tx = build(&[utxo_of(&claim_tx, 0)], vec![output(quarter, Some(continued_parent)), output(quarter, Some(claim))]);
     let rejection = rpc_client1.submit_transaction((&second_claim_tx).into(), false).await.unwrap_err();
     assert!(rejection.to_string().contains("already carries the claimed static address"), "{rejection}");

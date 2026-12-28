@@ -563,6 +563,7 @@ mod tests {
         #[derive(Debug, Clone, Copy)]
         enum ParentArrival {
             LaterInBlock,
+            LaterInBlockAheadOfConsensus,
             LaterInBlockBeforeOtherParent,
             LaterInMempool,
             AlreadyInMempool,
@@ -576,6 +577,7 @@ mod tests {
         let bindings = [(claim, successor, true), (successor, successor, false), (successor, claim_under_it, true)];
         let arrivals = [
             ParentArrival::LaterInBlock,
+            ParentArrival::LaterInBlockAheadOfConsensus,
             ParentArrival::LaterInBlockBeforeOtherParent,
             ParentArrival::LaterInMempool,
             ParentArrival::AlreadyInMempool,
@@ -626,6 +628,14 @@ mod tests {
                     insert(&child);
                     // A block brings the parent, whose output the consensus now knows as one that carries the covenant id
                     consensus.add_transaction(parent.clone(), 1);
+                    let block_transactions = build_block_transactions(once(&parent));
+                    let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
+                    assert!(result.is_ok(), "the mempool should handle the block");
+                }
+                ParentArrival::LaterInBlockAheadOfConsensus => {
+                    insert(&child);
+                    // A block brings the parent before the consensus knows its output: the mempool tells from the output
+                    // whether it claims an address, and the consensus still resolves an address the output continues
                     let block_transactions = build_block_transactions(once(&parent));
                     let result = mining_manager.handle_new_block_transactions(consensus.as_ref(), 2, &block_transactions);
                     assert!(result.is_ok(), "the mempool should handle the block");
