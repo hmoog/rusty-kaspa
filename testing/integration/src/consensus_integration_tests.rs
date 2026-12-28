@@ -3709,6 +3709,35 @@ async fn static_address_mergeset_test() {
         assert_eq!(input_marks(&result, &last_tx), [true]);
     }
 
+    // Block 80 merges two blocks the same way: the first claims a third address from the parent covenant, and the
+    // second ends it. Its mergeset claims that address alone, and the mergeset of block 40 does not claim it: a query
+    // reports an output by the claims of the mergeset it asks for, whichever mergeset the query before it asked for.
+    let mut tip = Hash::from(60u64);
+    for i in 61..=63u64 {
+        consensus.add_utxo_valid_block_with_parents(i.into(), vec![tip], vec![]).await.unwrap();
+        tip = i.into();
+    }
+    let third_claim_tx = build(
+        vec![TransactionOutpoint::new(second_pass_tx.id(), 1)],
+        vec![bound(
+            second_pass_tx.outputs[1].value - fee,
+            CovenantBinding::claim(0, parent_covenant_id, Hash::from_bytes([0x5c; 32])),
+        )],
+    );
+    consensus.add_utxo_valid_block_with_parents(70.into(), vec![60.into()], vec![third_claim_tx.clone()]).await.unwrap();
+    let third_end_tx = build(
+        vec![TransactionOutpoint::new(third_claim_tx.id(), 0)],
+        vec![TransactionOutput::new(third_claim_tx.outputs[0].value - fee, op_true_spk.clone())],
+    );
+    consensus.add_utxo_valid_block_with_parents(71.into(), vec![70.into()], vec![third_end_tx.clone()]).await.unwrap();
+    let status = consensus.add_utxo_valid_block_with_parents(80.into(), vec![63.into(), 71.into()], vec![]).await;
+    assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
+    assert_eq!(consensus.get_sink(), Hash::from(80u64));
+    let result = consensus.get_transactions_by_accepting_block(80.into(), None, TransactionType::SignableTransaction).unwrap();
+    assert_eq!(input_marks(&result, &third_end_tx), [true]);
+    let result = consensus.get_transactions_by_accepting_block(40.into(), None, TransactionType::SignableTransaction).unwrap();
+    assert_eq!(input_marks(&result, &second_pass_tx), [true, false, true]);
+
     consensus.shutdown(wait_handles);
 }
 
