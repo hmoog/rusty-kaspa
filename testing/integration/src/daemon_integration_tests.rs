@@ -1624,21 +1624,20 @@ async fn daemon_static_address_sync(network_args: Args, network_params: Params) 
     assert_eq!(UtxoEntry::from(resolved.utxo_entry), carrier_entry);
     wrpc_client.disconnect().await.unwrap();
 
-    // The virtual chain lists the transaction that passed the address on with the entry it spent, which carried the address
-    let chain = rpc_client1.get_virtual_chain_from_block_v2(params.genesis.hash, None, None).await.unwrap();
-    let accepted_pass_tx = chain
-        .chain_block_accepted_transactions
-        .iter()
-        .flat_map(|chain_block| &chain_block.accepted_transactions)
-        .find(|tx| tx.verbose_data.as_ref().and_then(|verbose_data| verbose_data.transaction_id) == Some(pass_tx.id()))
-        .expect("a chain block accepted the transaction");
-    let spent_entry = accepted_pass_tx.inputs[0]
-        .verbose_data
-        .as_ref()
-        .and_then(|verbose_data| verbose_data.utxo_entry.as_ref())
-        .expect("the input is listed with the entry it spent");
-    assert_eq!(spent_entry.covenant_id, Some(static_address));
-    assert!(spent_entry.is_static_address);
+    // Once a chain block accepts the transaction that passed the address on, the virtual chain lists it with the entry
+    // it spent, which carried the address
+    let spent_by_pass_tx = || async {
+        let chain = rpc_client1.get_virtual_chain_from_block_v2(params.genesis.hash, None, None).await.unwrap();
+        let mut accepted_txs =
+            chain.chain_block_accepted_transactions.iter().flat_map(|chain_block| &chain_block.accepted_transactions);
+        let accepted_pass_tx = accepted_txs
+            .find(|tx| tx.verbose_data.as_ref().and_then(|verbose_data| verbose_data.transaction_id) == Some(pass_tx.id()))?;
+        let spent_entry = accepted_pass_tx.inputs[0].verbose_data.as_ref()?.utxo_entry.as_ref()?;
+        Some((spent_entry.covenant_id, spent_entry.is_static_address))
+    };
+    mine_block(miner_address.clone(), &rpc_client1, &[]).await;
+    wait_for(50, 40, || async { spent_by_pass_tx().await.is_some() }, "no chain block accepted the transaction").await;
+    assert_eq!(spent_by_pass_tx().await, Some((Some(static_address), true)));
 
     let second_claim_tx = build(&[utxo_of(&claim_tx, 0)], vec![output(quarter, Some(continued_parent)), output(quarter, Some(claim))]);
     let rejection = rpc_client1.submit_transaction((&second_claim_tx).into(), false).await.unwrap_err();
