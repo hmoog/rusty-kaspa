@@ -18,15 +18,15 @@ use std::sync::Arc;
 
 impl BlockBodyProcessor {
     pub fn validate_body_in_context(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
+        self.check_block_transaction_versions(block)?;
         self.check_parent_bodies_exist(block)?;
         self.check_coinbase_blue_score_and_subsidy(block)?;
-        self.check_block_transaction_versions(block)?;
         self.check_block_transactions_in_context(block)
     }
 
     pub fn validate_trusted_body_in_context(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
-        self.check_coinbase_blue_score_and_subsidy(block)?;
-        self.check_block_transaction_versions(block)
+        self.check_block_transaction_versions(block)?;
+        self.check_coinbase_blue_score_and_subsidy(block)
     }
 
     /// Checks the version of each transaction against the DAA score in the header of its block.
