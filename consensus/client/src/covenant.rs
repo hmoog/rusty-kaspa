@@ -470,6 +470,14 @@ mod tests {
         let address_key_out =
             Hash::from_str(&obj.get_string("addressKey").expect("failed to get addressKey")).expect("failed to create Hash from str");
         assert_eq!(address_key, address_key_out);
+
+        // The key passes from the consensus binding to the SDK one, and through the serializable binding of either module
+        let claim = CoreCovenantBinding::claim(0, parent_covenant_id, address_key);
+        assert_eq!(CovenantBinding::from(claim).get_address_key(), Some(address_key));
+        let numeric = crate::serializable::numeric::SerializableCovenantBinding::from(claim);
+        assert_eq!(CoreCovenantBinding::try_from(numeric).unwrap(), claim);
+        let string = crate::serializable::string::SerializableCovenantBinding::from(claim);
+        assert_eq!(CoreCovenantBinding::try_from(string).unwrap(), claim);
     }
 
     #[wasm_bindgen_test]

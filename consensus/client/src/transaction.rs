@@ -652,7 +652,7 @@ mod tests {
 
     #[wasm_bindgen_test]
     fn json_roundtrip_keeps_the_address_key() {
-        let json = r#"{"id":"0000000000000000000000000000000000000000000000000000000000000000","version":2,"inputs":[{"transactionId":"0101010101010101010101010101010101010101010101010101010101010101","index":0,"sequence":0,"sigOpCount":0,"computeBudget":1,"signatureScript":"01","utxo":{"amount":1,"scriptPublicKey":"000001","blockDaaScore":0,"isCoinbase":false}}],"outputs":[{"value":1,"scriptPublicKey":"000001","covenant":{"authorizingInput":0,"covenantId":"abababababababababababababababababababababababababababababababab","addressKey":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}],"subnetworkId":"0000000000000000000000000000000000000000","lockTime":0,"gas":0,"mass":1,"payload":""}"#;
+        let json = r#"{"id":"0000000000000000000000000000000000000000000000000000000000000000","version":2,"inputs":[{"transactionId":"0101010101010101010101010101010101010101010101010101010101010101","index":0,"sequence":0,"sigOpCount":0,"computeBudget":1,"signatureScript":"01","utxo":{"amount":1,"scriptPublicKey":"000001","blockDaaScore":0,"isCoinbase":false,"covenantId":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef","isStaticAddress":true}}],"outputs":[{"value":1,"scriptPublicKey":"000001","covenant":{"authorizingInput":0,"covenantId":"abababababababababababababababababababababababababababababababab","addressKey":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}],"subnetworkId":"0000000000000000000000000000000000000000","lockTime":0,"gas":0,"mass":1,"payload":""}"#;
 
         let tx = Transaction::deserialize_from_json(json).expect("txv2 JSON should deserialize");
         let from_json = Transaction::deserialize_from_json(&tx.serialize_to_json().expect("the transaction should serialize"))
@@ -665,6 +665,9 @@ mod tests {
             let covenant = tx.inner().outputs[0].get_covenant().expect("the output should carry its binding");
             assert_eq!(covenant.get_covenant_id(), Hash::from_bytes([0xab; 32]));
             assert_eq!(covenant.get_address_key(), Some(Hash::from_bytes([0xcd; 32])));
+            let utxo = tx.inner().inputs[0].utxo().expect("the input should carry its entry");
+            assert_eq!(utxo.utxo.covenant_id, Some(Hash::from_bytes([0xef; 32])));
+            assert!(utxo.utxo.is_static_address);
         }
     }
 }

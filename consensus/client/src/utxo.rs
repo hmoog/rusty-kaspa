@@ -588,10 +588,21 @@ mod tests {
             assert!(reference.as_ref().is_static_address);
         }
 
+        // The serializable entry of either module keeps the mark of a consensus entry both ways
+        let entry = cctx::UtxoEntry::from(&utxo);
+        let mut numeric = crate::serializable::numeric::SerializableUtxoEntry::from(&entry);
+        let mut string = crate::serializable::string::SerializableUtxoEntry::from(&entry);
+        assert!(cctx::UtxoEntry::try_from(&numeric).unwrap().is_static_address);
+        assert!(cctx::UtxoEntry::try_from(&string).unwrap().is_static_address);
+
         // The consensus entry of an entry that has the mark and no covenant id is not marked
-        assert!(cctx::UtxoEntry::from(&utxo).is_static_address);
+        assert!(entry.is_static_address);
         utxo.covenant_id = None;
         assert!(!cctx::UtxoEntry::from(&utxo).is_static_address);
+        numeric.covenant_id = None;
+        string.covenant_id = None;
+        assert!(!cctx::UtxoEntry::try_from(&numeric).unwrap().is_static_address);
+        assert!(!cctx::UtxoEntry::try_from(&string).unwrap().is_static_address);
     }
 
     #[wasm_bindgen_test]
