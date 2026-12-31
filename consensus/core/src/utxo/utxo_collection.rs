@@ -4,14 +4,15 @@ use crate::tx::*;
 use core::ops::Deref;
 use hashbrown::hash_map::Entry;
 use kaspa_hashes::Hash;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 /// A collection of UTXO entries by outpoint, which also finds the entry that carries a static address.
 ///
 /// The entries are read as those of a map and change through the methods of this type, which keep the static
 /// addresses in step with them. At most one entry carries a given static address, as in a UTXO set and in each
 /// side of the diff between two of them. It is serialized as the map of its entries.
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "HashMap<TransactionOutpoint, UtxoEntry>")]
 pub struct UtxoCollection {
     entries: HashMap<TransactionOutpoint, UtxoEntry>,
     /// The static addresses the entries carry, each with the outpoint of its entry.
@@ -111,12 +112,6 @@ impl IntoIterator for UtxoCollection {
 impl Serialize for UtxoCollection {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         Serialize::serialize(&self.entries, serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for UtxoCollection {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        <HashMap<TransactionOutpoint, UtxoEntry>>::deserialize(deserializer).map(Self::from)
     }
 }
 

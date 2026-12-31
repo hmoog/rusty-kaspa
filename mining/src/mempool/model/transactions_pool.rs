@@ -311,7 +311,7 @@ impl TransactionsPool {
         self.spenders.get_claim_owner_id(static_address)
     }
 
-    /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends,
+    /// Make sure no other transaction in the mempool is already spending an output which one of this transaction inputs spends
     /// or claiming a static address this transaction claims
     pub(crate) fn check_double_spends(&self, transaction: &MutableTransaction) -> RuleResult<()> {
         self.spenders.check_double_spends(transaction)

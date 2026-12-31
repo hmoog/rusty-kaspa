@@ -89,7 +89,8 @@ impl From<UtxoKey> for TransactionOutpoint {
 
 /// A UTXO set. A store built [`with_static_addresses`](Self::with_static_addresses) also indexes the set by static
 /// address: the index maps each address to the outpoint of the output that carries it. Every write to the set
-/// updates the index from the entries written, so it holds exactly what the set determines.
+/// updates the index from the entries written. `write_many`, `write_many_batch` and
+/// `write_from_iterator_without_cache` add rows only, so they expect a set that holds none of the outpoints they write.
 #[derive(Clone)]
 pub struct DbUtxoSetStore {
     db: Arc<DB>,

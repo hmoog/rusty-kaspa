@@ -233,7 +233,6 @@ impl Serialize for CompactUtxoEntry {
             state.serialize_field("covenant_id", &self.covenant_id)?;
             state.serialize_field("is_static_address", &self.is_static_address)?;
         } else {
-            // The mark is the tag of the covenant id, so only a static address departs from the bytes of an `Option`
             let covenant_id = CovenantIdTag { covenant_id: self.covenant_id, is_static_address: self.is_static_address };
             state.serialize_field("covenant_id", &covenant_id)?;
         }

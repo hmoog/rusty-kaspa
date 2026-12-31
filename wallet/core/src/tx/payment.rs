@@ -26,7 +26,8 @@ export interface IPaymentOutput {
      */
     amount: bigint;
     /**
-     * Optional covenant binding for the output. Requires transaction version >= 1, and >= 2 with an address key.
+     * Optional covenant binding for the output. Requires transaction version >= 1.
+     * An address key requires transaction version >= 2.
      * Warning: isn't supported by the transaction generator, instead use createTransaction()
      */
     covenant?: ICovenantBinding | CovenantBinding;
