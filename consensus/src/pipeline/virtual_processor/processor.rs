@@ -172,7 +172,7 @@ pub struct VirtualStateProcessor {
     pub(super) pruning_lock: SessionLock,
 
     // The static addresses claimed in the mergeset of the chain block that a transaction query asked for last
-    pub(super) last_mergeset_claims: Mutex<Option<(Hash, HashSet<Hash>)>>,
+    pub(super) last_mergeset_claims: Mutex<Option<(Hash, Arc<HashSet<Hash>>)>>,
 
     // Notifier
     notification_root: Arc<ConsensusNotificationRoot>,
