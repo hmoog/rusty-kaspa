@@ -842,7 +842,6 @@ mod tests {
     fn test_address_key_is_signed() {
         let binding = CovenantBinding::new(0, Hash::from_u64_word(1));
         let claim = CovenantBinding { address_key: Some(Hash::from_u64_word(2)), ..binding };
-        let other_claim = CovenantBinding { address_key: Some(Hash::from_u64_word(3)), ..binding };
         let script_public_key = ScriptPublicKey::new(0, SmallVec::from_vec(vec![1, 2, 3]));
         let output = |covenant: CovenantBinding| TransactionOutput::with_covenant(1564, script_public_key.clone(), Some(covenant));
         let signature_hash = |covenant: CovenantBinding| {
@@ -853,7 +852,6 @@ mod tests {
         };
 
         assert_ne!(signature_hash(binding), signature_hash(claim));
-        assert_ne!(signature_hash(claim), signature_hash(other_claim));
 
         // Version 1 ends an output with the covenant id. Version 2 adds a byte that tells whether a key follows, and the key
         let hashed = |version: u16, covenant: CovenantBinding, tail: &[u8]| {

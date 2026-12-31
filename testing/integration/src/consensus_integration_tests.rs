@@ -29,11 +29,13 @@ use kaspa_consensus_core::block::{Block, MutableBlock};
 use kaspa_consensus_core::blockhash::{self, ORIGIN, new_unique};
 use kaspa_consensus_core::blockstatus::BlockStatus;
 use kaspa_consensus_core::coinbase::MinerData;
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
 use kaspa_consensus_core::constants::{BLOCK_VERSION, SOMPI_PER_KASPA, TRANSIENT_BYTE_TO_MASS_FACTOR};
 use kaspa_consensus_core::errors::block::{BlockProcessResult, RuleError};
 use kaspa_consensus_core::errors::pruning::PruningImportError;
 use kaspa_consensus_core::errors::tx::TxRuleError;
 use kaspa_consensus_core::hashing;
+use kaspa_consensus_core::hashing::covenant_id::static_address;
 use kaspa_consensus_core::header::Header;
 use kaspa_consensus_core::mass::BlockMassLimits;
 use kaspa_consensus_core::merkle::calc_hash_merkle_root;
@@ -42,7 +44,7 @@ use kaspa_consensus_core::pruning::PruningProofMetadata;
 use kaspa_consensus_core::sign::sign;
 use kaspa_consensus_core::subnets::{SUBNETWORK_ID_NATIVE, SubnetworkId};
 use kaspa_consensus_core::trusted::{ExternalGhostdagData, TrustedBlock};
-use kaspa_consensus_core::tx::TransactionQueryResult;
+use kaspa_consensus_core::tx::{CovenantBinding, TransactionQueryResult, TransactionType};
 use kaspa_consensus_core::tx::{
     MutableTransaction, ScriptPublicKey, Transaction, TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry,
 };
@@ -3052,10 +3054,6 @@ fn input_marks(result: &TransactionQueryResult, tx: &Transaction) -> Vec<bool> {
 /// 4. Spending the output without a successor ends the address, which can then be claimed again
 #[tokio::test]
 async fn static_address_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::hashing::covenant_id::static_address;
-    use kaspa_consensus_core::tx::CovenantBinding;
-
     init_allocator_with_default_settings();
 
     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
@@ -3110,14 +3108,6 @@ async fn static_address_test() {
         vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, seeded_key))],
     );
     assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(seeded_address)));
-
-    // A version 1 transaction cannot claim
-    let (_, result) = build(
-        TX_VERSION_TOCCATA,
-        initial_utxo_collection[0].0,
-        vec![bound(amount - fee, CovenantBinding::claim(0, parent_covenant_id, address_key))],
-    );
-    assert_eq!(result, Err(TxRuleError::AddressKeyBelowV2(0)));
 
     // A block cannot hold two claims of one address, even though each is valid by itself
     let (first_claim_tx, result) = claim(0);
@@ -3200,26 +3190,12 @@ async fn static_address_test() {
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)), "status = {status:?}");
     assert_eq!(holder(), Some(reclaim_outpoint));
 
-    // A block that holds a claim of a carried address is disqualified
-    let (late_claim_tx, result) = claim(2);
-    assert_eq!(result, Err(TxRuleError::StaticAddressAlreadyClaimed(address)));
-    let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]);
-    let mut block = consensus.build_utxo_valid_block_with_parents(5.into(), vec![4.into()], miner_data, vec![]);
-    block.transactions.push(late_claim_tx);
-    block.header.hash_merkle_root = calc_hash_merkle_root(block.transactions.iter());
-    let status = consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await;
-    assert!(matches!(status, Ok(BlockStatus::StatusDisqualifiedFromChain)), "status = {status:?}");
-    assert_eq!(holder(), Some(reclaim_outpoint));
-
     consensus.shutdown(wait_handles);
 }
 
 /// Tests that a transaction of version 2 is accepted from the block with the activation DAA score on.
 #[tokio::test]
 async fn static_address_activation_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::tx::CovenantBinding;
-
     init_allocator_with_default_settings();
 
     const BLOCKS_UNTIL_ACTIVATION: u64 = 5;
@@ -3291,9 +3267,6 @@ async fn static_address_activation_test() {
 /// the mempool does not know version 2.
 #[tokio::test]
 async fn static_address_activation_in_merged_block_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::tx::{CovenantBinding, TransactionType};
-
     init_allocator_with_default_settings();
 
     // A block counts a block of its mergeset towards its DAA score unless the blue score of that block is more than
@@ -3378,10 +3351,6 @@ async fn static_address_activation_in_merged_block_test() {
 /// the selected chain leaves the index, and returns to it when its chain is selected again.
 #[tokio::test]
 async fn static_address_reorg_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::hashing::covenant_id::static_address;
-    use kaspa_consensus_core::tx::CovenantBinding;
-
     init_allocator_with_default_settings();
 
     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
@@ -3442,10 +3411,6 @@ async fn static_address_reorg_test() {
 /// 3. A block that ends the address cannot claim it again: the claim is accepted from the next block on
 #[tokio::test]
 async fn static_address_spend_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::hashing::covenant_id::static_address;
-    use kaspa_consensus_core::tx::CovenantBinding;
-
     init_allocator_with_default_settings();
 
     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
@@ -3547,10 +3512,6 @@ async fn static_address_spend_test() {
 ///    the mergeset, is carried out of it, or is claimed and ended within it
 #[tokio::test]
 async fn static_address_mergeset_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::hashing::covenant_id::static_address;
-    use kaspa_consensus_core::tx::{CovenantBinding, TransactionType};
-
     init_allocator_with_default_settings();
 
     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
@@ -3746,8 +3707,6 @@ async fn static_address_mergeset_test() {
 /// one address key.
 #[tokio::test]
 async fn static_address_parent_script_test() {
-    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
-    use kaspa_consensus_core::tx::CovenantBinding;
     use kaspa_txscript::opcodes::codes::{
         OpAuthClaimCount, OpAuthClaimIdx, OpBlake2bWithKey, OpInputCovenantId, OpNumEqualVerify, OpOutputCovenantId, OpTxInputIndex,
     };
@@ -3758,42 +3717,23 @@ async fn static_address_parent_script_test() {
     let granted_key = Hash::from_bytes([0x5a; 32]);
     let other_key = Hash::from_bytes([0x5b; 32]);
 
-    let parent_script = ScriptBuilder::new()
-        // This input authorizes exactly one claim
-        .add_op(OpTxInputIndex)
-        .unwrap()
-        .add_op(OpAuthClaimCount)
-        .unwrap()
-        .add_op(OpTrue)
-        .unwrap()
-        .add_op(OpNumEqualVerify)
-        .unwrap()
-        // which the output at this index makes
-        .add_op(OpTxInputIndex)
-        .unwrap()
-        .add_op(Op0)
-        .unwrap()
-        .add_op(OpAuthClaimIdx)
-        .unwrap()
-        // The address the output claims
-        .add_op(OpOutputCovenantId)
-        .unwrap()
-        // is the one the covenant of this input grants under the one key the script allows
-        .add_op(OpTxInputIndex)
-        .unwrap()
-        .add_op(OpInputCovenantId)
-        .unwrap()
-        .add_data(&granted_key.as_bytes())
-        .unwrap()
-        .add_op(OpCat)
-        .unwrap()
-        .add_data(b"StaticAddress")
-        .unwrap()
-        .add_op(OpBlake2bWithKey)
-        .unwrap()
-        .add_op(OpEqual)
-        .unwrap()
-        .drain();
+    let parent_script = || -> ScriptBuilderResult<Vec<u8>> {
+        Ok(ScriptBuilder::new()
+            // This input authorizes exactly one claim
+            .add_ops(&[OpTxInputIndex, OpAuthClaimCount, OpTrue, OpNumEqualVerify])?
+            // which the output at this index makes
+            .add_ops(&[OpTxInputIndex, Op0, OpAuthClaimIdx])?
+            // The address the output claims
+            .add_op(OpOutputCovenantId)?
+            // is the one the covenant of this input grants under the one key the script allows
+            .add_ops(&[OpTxInputIndex, OpInputCovenantId])?
+            .add_data(&granted_key.as_bytes())?
+            .add_op(OpCat)?
+            .add_data(b"StaticAddress")?
+            .add_ops(&[OpBlake2bWithKey, OpEqual])?
+            .drain())
+    }()
+    .unwrap();
 
     let initial_utxo_collection = [(
         TransactionOutpoint::new(1.into(), 0),

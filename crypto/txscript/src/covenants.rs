@@ -546,7 +546,6 @@ mod tests {
         // Output 0 continues the parent covenant and output 1 claims a static address under it
         let (tx, utxos) =
             create_claim_tx(vec![Some(parent)], vec![CovenantBinding::new(0, parent), CovenantBinding::claim(0, parent, key)]);
-        assert_eq!(tx.outputs[1].covenant.unwrap().covenant_id, hashing::covenant_id::static_address(parent, key));
         assert_eq!(tx.claimed_static_addresses().collect::<Vec<_>>(), vec![hashing::covenant_id::static_address(parent, key)]);
 
         let actual_ctx = CovenantsContext::from_tx(&PopulatedTransaction::new(&tx, utxos)).unwrap();

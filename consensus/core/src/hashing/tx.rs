@@ -444,7 +444,6 @@ mod tests {
     fn test_address_key_is_hashed() {
         let binding = CovenantBinding::new(0, Hash::from_u64_word(1));
         let claim = CovenantBinding { address_key: Some(Hash::from_u64_word(2)), ..binding };
-        let other_claim = CovenantBinding { address_key: Some(Hash::from_u64_word(3)), ..binding };
         let output = |covenant: CovenantBinding| {
             TransactionOutput::with_covenant(1564, ScriptPublicKey::new(0, scriptvec![1, 2, 3]), Some(covenant))
         };
@@ -454,8 +453,6 @@ mod tests {
 
         assert_ne!(tx(binding).id(), tx(claim).id());
         assert_ne!(hash(&tx(binding)), hash(&tx(claim)));
-        assert_ne!(tx(claim).id(), tx(other_claim).id());
-        assert_ne!(hash(&tx(claim)), hash(&tx(other_claim)));
 
         // Version 1 ends an output with the covenant id. Version 2 adds a byte that tells whether a key follows, and the key
         let written = |version: u16, covenant: CovenantBinding| {

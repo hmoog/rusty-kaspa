@@ -376,27 +376,16 @@ mod tests {
                     consensus.add_transaction(parent_tx, 1);
                     child_tx
                 });
+            let insert = |tx, policy| mining_manager.validate_and_insert_transaction(consensus.as_ref(), tx, priority, orphan, policy);
 
-            let result = mining_manager.validate_and_insert_transaction(
-                consensus.as_ref(),
-                transaction.clone(),
-                priority,
-                orphan,
-                RbfPolicy::Forbidden,
-            );
+            let result = insert(transaction.clone(), RbfPolicy::Forbidden);
             assert!(
                 result.is_ok(),
                 "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the first claim of the address"
             );
 
             // Both transactions pay the same feerate, so no policy lets the second replace the first
-            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
-                consensus.as_ref(),
-                double_claiming_transaction.clone(),
-                priority,
-                orphan,
-                rbf_policy,
-            ));
+            let result = into_mempool_result(insert(double_claiming_transaction.clone(), rbf_policy));
             assert_eq!(
                 result,
                 Err(RuleError::RejectDoubleClaimInMempool(claim.covenant_id, transaction.id())),
@@ -404,13 +393,7 @@ mod tests {
             );
 
             // A claim that pays a higher feerate replaces the first where the policy lets a transaction replace another
-            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
-                consensus.as_ref(),
-                higher_fee_transaction.clone(),
-                priority,
-                orphan,
-                rbf_policy,
-            ));
+            let result = into_mempool_result(insert(higher_fee_transaction.clone(), rbf_policy));
             let claimer = match rbf_policy {
                 RbfPolicy::Forbidden => {
                     assert_eq!(
@@ -434,13 +417,7 @@ mod tests {
             let mut fee_bump_transaction = claimer.clone();
             fee_bump_transaction.outputs[0].value -= 100 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
             fee_bump_transaction.finalize();
-            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
-                consensus.as_ref(),
-                fee_bump_transaction.clone(),
-                priority,
-                orphan,
-                rbf_policy,
-            ));
+            let result = into_mempool_result(insert(fee_bump_transaction.clone(), rbf_policy));
             let claimer = match rbf_policy {
                 RbfPolicy::Forbidden => {
                     assert_eq!(
@@ -502,25 +479,14 @@ mod tests {
             replacement.outputs[0].value -= 9 * DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
             replacement.outputs[0].covenant = Some(claim);
             replacement.finalize();
+            let insert = |tx, policy| mining_manager.validate_and_insert_transaction(consensus.as_ref(), tx, priority, orphan, policy);
 
             for transaction in [&spender, &claimer] {
-                let result = mining_manager.validate_and_insert_transaction(
-                    consensus.as_ref(),
-                    transaction.clone(),
-                    priority,
-                    orphan,
-                    RbfPolicy::Forbidden,
-                );
+                let result = insert(transaction.clone(), RbfPolicy::Forbidden);
                 assert!(result.is_ok(), "({priority:?}, {orphan:?}, {rbf_policy:?}) the mempool should accept the transaction");
             }
 
-            let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
-                consensus.as_ref(),
-                replacement.clone(),
-                priority,
-                orphan,
-                rbf_policy,
-            ));
+            let result = into_mempool_result(insert(replacement.clone(), rbf_policy));
             let is_replaced = match rbf_policy {
                 RbfPolicy::Forbidden => {
                     assert_eq!(

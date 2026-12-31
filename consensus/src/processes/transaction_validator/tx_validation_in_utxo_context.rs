@@ -485,17 +485,7 @@ mod tests {
     /// A static address is claimed only while no unspent output of the UTXO view carries it.
     #[test]
     fn check_claim_of_a_carried_static_address_test() {
-        let params = MAINNET_PARAMS.clone();
-        let tv = TransactionValidator::new_for_tests(
-            params.max_tx_inputs,
-            params.max_tx_outputs,
-            params.max_signature_script_len,
-            params.max_script_public_key_len,
-            params.coinbase_payload_script_public_key_max_len,
-            params.coinbase_maturity(),
-            params.ghostdag_k(),
-            Default::default(),
-        );
+        let tv = TransactionValidator::new_for_tests(1, 1, 100, 100, 100, 0, 0, Default::default());
 
         // A transaction that claims an address under the covenant of the output it spends
         let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);

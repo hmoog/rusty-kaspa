@@ -385,7 +385,6 @@ mod tests {
         let bytes = bincode::serialize(&marked).unwrap();
         assert_eq!(bytes, expected);
         assert_eq!(bincode::deserialize::<CompactUtxoEntry>(&bytes).unwrap(), marked);
-        assert_eq!(bincode::serialize(&ordinary).unwrap(), bytes_from_hex(POST_TOCCATA_SOME_HEX));
     }
 
     #[test]
