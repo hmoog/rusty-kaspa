@@ -663,6 +663,7 @@ impl RpcApi for KaspaRpcClient {
             GetVirtualChainFromBlockV2,
             GetTransactionsByAcceptingBlock,
             ResolveFinalityConflict,
+            ResolveStaticAddress,
             Shutdown,
             SubmitBlock,
             SubmitTransaction,

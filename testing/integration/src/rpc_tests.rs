@@ -474,6 +474,14 @@ async fn sanity_test() {
                 })
             }
 
+            KaspadPayloadOps::ResolveStaticAddress => {
+                let rpc_client = client.clone();
+                tst!(op, {
+                    let entry = rpc_client.resolve_static_address(Hash::from_bytes([1u8; 32])).await.unwrap();
+                    assert!(entry.is_none());
+                })
+            }
+
             KaspadPayloadOps::GetBalanceByAddress => {
                 let rpc_client = client.clone();
                 tst!(op, {

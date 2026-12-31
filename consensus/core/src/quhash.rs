@@ -74,6 +74,7 @@ pub fn net_events(events: Vec<HashedEvent>, diff: &UtxoDiff) -> Vec<Event> {
 mod tests {
     use super::*;
     use crate::{
+        constants::TX_VERSION_STATIC_ADDRESSES,
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
         tx::{
             CovenantBinding, PopulatedTransaction, ScriptPublicKey, Transaction, TransactionInput, TransactionOutput,
@@ -116,6 +117,51 @@ mod tests {
                 Event::spend(b.transaction_id, hash_utxo(&b, &diff.remove[&b])),
                 Event::create(x.transaction_id, hash_utxo(&x, &diff.add[&x])),
                 Event::create(y.transaction_id, hash_utxo(&y, &diff.add[&y])),
+            ]
+        );
+    }
+
+    /// The record of an output with a static address is the one of its entry with the mark, both where the output
+    /// claims the address and where it continues it, so that a later spend of the output finds the record.
+    #[test]
+    fn static_address_outputs_are_created_with_their_mark() {
+        let a = TransactionOutpoint::new(Hash::from_bytes([1; 32]), 0);
+        let parent = Hash::from_bytes([2; 32]);
+        let claim = CovenantBinding::claim(0, parent, Hash::from_bytes([3; 32]));
+        let mut outputs = vec![output(5), output(4)];
+        outputs[0].covenant = Some(CovenantBinding::new(0, parent));
+        outputs[1].covenant = Some(claim);
+        let first = Transaction::new(TX_VERSION_STATIC_ADDRESSES, vec![input(a)], outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+        let first = PopulatedTransaction::new(&first, vec![UtxoEntry::new(10, ScriptPublicKey::default(), 12, false, Some(parent))]);
+        let mut diff = UtxoDiff::default();
+        diff.add_transaction(&first, 42).unwrap();
+        let x = TransactionOutpoint::new(first.id(), 0);
+        let claimed = TransactionOutpoint::new(first.id(), 1);
+        assert!(!diff.add[&x].is_static_address && diff.add[&claimed].is_static_address);
+        assert_eq!(
+            net_events(transaction_events(&first, 42), &diff),
+            [
+                Event::spend(a.transaction_id, hash_utxo(&a, &diff.remove[&a])),
+                Event::create(x.transaction_id, hash_utxo(&x, &diff.add[&x])),
+                Event::create(claimed.transaction_id, hash_utxo(&claimed, &diff.add[&claimed])),
+            ]
+        );
+
+        // A later mergeset passes the address on
+        let mut successor = output(3);
+        successor.covenant = Some(CovenantBinding::new(0, claim.covenant_id));
+        let second =
+            Transaction::new(TX_VERSION_STATIC_ADDRESSES, vec![input(claimed)], vec![successor], 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
+        let second = PopulatedTransaction::new(&second, vec![diff.add[&claimed].clone()]);
+        let mut next_diff = UtxoDiff::default();
+        next_diff.add_transaction(&second, 43).unwrap();
+        let y = TransactionOutpoint::new(second.id(), 0);
+        assert!(next_diff.add[&y].is_static_address);
+        assert_eq!(
+            net_events(transaction_events(&second, 43), &next_diff),
+            [
+                Event::spend(claimed.transaction_id, hash_utxo(&claimed, &diff.add[&claimed])),
+                Event::create(y.transaction_id, hash_utxo(&y, &next_diff.add[&y])),
             ]
         );
     }

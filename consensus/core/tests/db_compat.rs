@@ -166,3 +166,44 @@ fn roundtrip_mixed_pre_and_post_toccata_block_body() {
     let decoded: Vec<Transaction> = bincode::deserialize(&bytes).unwrap();
     assert_eq!(decoded, block_body);
 }
+
+#[test]
+fn address_key_is_encoded_from_version_2_on() {
+    let tx = |version: u16, covenant: CovenantBinding| {
+        let input = TransactionInput::new_with_mass(
+            TransactionOutpoint::new(Hash::from_bytes([0x33; 32]), 2),
+            vec![0xaa, 0xbb, 0xcc],
+            42,
+            ComputeCommit::ComputeBudget(ComputeBudget(17)),
+        );
+        let output = TransactionOutput::with_covenant(999, spk(0, &[0x40, 0x41]), Some(covenant));
+        Transaction::new(version, vec![input], vec![output], 0, SUBNETWORK_ID_NATIVE, 0, vec![])
+    };
+    let binding = CovenantBinding::new(0, Hash::from_bytes([0x77; 32]));
+    let claim = CovenantBinding::claim(0, Hash::from_bytes([0x77; 32]), Hash::from_bytes([0x78; 32]));
+
+    // A version 1 binding has no place for the key. A version 2 binding spends one byte on its absence
+    // and that byte plus the key on its presence.
+    let v1 = bincode::serialize(&tx(1, binding)).unwrap();
+    let v2 = bincode::serialize(&tx(2, binding)).unwrap();
+    let v2_claim = bincode::serialize(&tx(2, claim)).unwrap();
+    let key_len = bincode::serialize(&Hash::from_bytes([0x78; 32])).unwrap().len();
+    assert_eq!(v2.len(), v1.len() + 1);
+    assert_eq!(v2_claim.len(), v2.len() + key_len);
+
+    assert_eq!(bincode::deserialize::<Transaction>(&v1).unwrap(), tx(1, binding));
+    assert_eq!(bincode::deserialize::<Transaction>(&v2).unwrap(), tx(2, binding));
+    assert_eq!(bincode::deserialize::<Transaction>(&v2_claim).unwrap(), tx(2, claim));
+
+    // The same holds for JSON, where a version 1 binding has no `addressKey` field
+    let v1 = serde_json::to_value(tx(1, binding)).unwrap();
+    let v2_claim = serde_json::to_value(tx(2, claim)).unwrap();
+    assert!(v1["outputs"][0]["covenant"].get("addressKey").is_none());
+    assert!(v2_claim["outputs"][0]["covenant"]["addressKey"].is_string());
+    let mut v1_with_key = v1.clone();
+    v1_with_key["outputs"][0]["covenant"]["addressKey"] = v2_claim["outputs"][0]["covenant"]["addressKey"].clone();
+    assert_eq!(serde_json::from_value::<Transaction>(v1).unwrap(), tx(1, binding));
+    assert_eq!(serde_json::from_value::<Transaction>(v2_claim).unwrap(), tx(2, claim));
+    // A key in the binding of a version 1 transaction is not read
+    assert_eq!(serde_json::from_value::<Transaction>(v1_with_key).unwrap(), tx(1, binding));
+}

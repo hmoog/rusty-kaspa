@@ -144,7 +144,8 @@ impl ConsensusServices {
             mass_calculator.clone(),
             params.mass_per_sig_op,
         )
-        .with_pq_activation(params.pq_activation);
+        .with_pq_activation(params.pq_activation)
+        .with_static_addresses_activation(params.static_addresses_activation);
 
         let pruning_point_manager = PruningPointManager::new(
             params.pruning_depth(),

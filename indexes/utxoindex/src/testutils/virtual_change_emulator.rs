@@ -1,5 +1,6 @@
 use crate::model::{CirculatingSupply, CirculatingSupplyDiff};
 use kaspa_consensus::test_helpers::*;
+use kaspa_consensus_core::utxo::utxo_collection::UtxoCollectionExtensions;
 use kaspa_consensus_core::{
     BlockHashSet, HashMapCustomHasher,
     tx::ScriptPublicKey,
@@ -65,8 +66,8 @@ impl VirtualChangeEmulator {
             })),
         ));
 
-        self.utxo_collection.retain(|k, _| !self.accumulated_utxo_diff.remove.contains_key(k));
-        self.utxo_collection.extend(self.accumulated_utxo_diff.add.iter().map(move |(k, v)| (*k, v.clone())));
+        self.utxo_collection.remove_collection(&self.accumulated_utxo_diff.remove);
+        self.utxo_collection.add_collection(&self.accumulated_utxo_diff.add);
 
         let new_tips = Arc::new(generate_random_hashes(rng, tip_amount));
 

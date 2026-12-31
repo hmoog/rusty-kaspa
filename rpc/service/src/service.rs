@@ -996,6 +996,28 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         Ok(GetUtxosByCovenantIdsResponse::new(entries, page.next_cursor().map(RpcGetUtxosByCovenantIdsCursor::from)))
     }
 
+    async fn resolve_static_address_call(
+        &self,
+        _connection: Option<&DynRpcConnection>,
+        request: ResolveStaticAddressRequest,
+    ) -> RpcResult<ResolveStaticAddressResponse> {
+        let session = self.consensus_manager.consensus().session().await;
+
+        // do not retrieve utxos while in unstable ibd state.
+        if session.async_is_consensus_in_transitional_ibd_state().await {
+            return Err(RpcError::ConsensusInTransitionalIbdState);
+        }
+
+        let entry =
+            session.async_resolve_static_address(request.static_address).await.map(|(outpoint, entry)| RpcUtxosByCovenantIdsEntry {
+                address: extract_script_pub_key_address(&entry.script_public_key, self.config.prefix()).ok(),
+                outpoint: outpoint.into(),
+                utxo_entry: entry.into(),
+            });
+
+        Ok(ResolveStaticAddressResponse::new(entry))
+    }
+
     async fn get_balance_by_address_call(
         &self,
         _connection: Option<&DynRpcConnection>,

@@ -305,3 +305,33 @@ fn retry_cannot_overwrite_an_outpoint() {
     assert!(retry.end_utxo_range().is_err());
     assert_eq!(consensus.pruning_meta_stores.read().utxo_set.get(&a.0).unwrap().as_ref(), &a.1);
 }
+
+// The digest of a record covers the static address mark of its entry, so
+// an entry is imported with the committed mark only.
+#[test]
+fn rejects_a_utxo_with_another_static_address_mark() {
+    let unmarked = record(0, 0);
+    let marked = (unmarked.0, unmarked.1.clone().with_static_address(true));
+    let mut cursor = Cursor::initial();
+    let (frame, tail) = seal_frame(cursor.head_hash, &[creation(&marked)]);
+    cursor.tail_hash = tail;
+    cursor.length = 1;
+    cursor.frame_count = 1;
+    cursor.next_seq = 1;
+    let (consensus, point) = import_point(&cursor);
+
+    let mut import = consensus.open_quhash_import(point).unwrap();
+    import.begin_queue(&encode_metadata(&cursor)).unwrap();
+    import.append_queue(&frame_bytes(&frame)).unwrap();
+    assert_eq!(import.begin_utxo_range(), Some(0..128));
+    let result = import.append_utxos(std::slice::from_ref(&unmarked));
+    assert!(matches!(result, Err(PruningImportError::InvalidQuHash("unexpected UTXO"))), "{result:?}");
+    drop(import);
+
+    let mut import = consensus.open_quhash_import(point).unwrap();
+    assert_eq!(import.begin_utxo_range(), Some(0..128));
+    import.append_utxos(std::slice::from_ref(&marked)).unwrap();
+    import.end_utxo_range().unwrap();
+    assert_eq!(import.begin_utxo_range(), None);
+    assert_eq!(consensus.pruning_meta_stores.read().utxo_set.get(&marked.0).unwrap().as_ref(), &marked.1);
+}

@@ -70,6 +70,7 @@ pub mod kaspad_request_convert {
     impl_into_kaspad_request!(GetSeqCommitLaneProof);
     impl_into_kaspad_request!(GetUtxosByAddressesV2);
     impl_into_kaspad_request!(GetUtxosByCovenantIds);
+    impl_into_kaspad_request!(ResolveStaticAddress);
 
     impl_into_kaspad_request!(NotifyBlockAdded);
     impl_into_kaspad_request!(NotifyNewBlockTemplate);
@@ -214,6 +215,7 @@ pub mod kaspad_response_convert {
     impl_into_kaspad_response!(GetSeqCommitLaneProof);
     impl_into_kaspad_response!(GetUtxosByAddressesV2);
     impl_into_kaspad_response!(GetUtxosByCovenantIds);
+    impl_into_kaspad_response!(ResolveStaticAddress);
 
     impl_into_kaspad_notify_response!(NotifyBlockAdded);
     impl_into_kaspad_notify_response!(NotifyNewBlockTemplate);

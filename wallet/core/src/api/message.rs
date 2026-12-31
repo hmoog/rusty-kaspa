@@ -583,6 +583,8 @@ pub struct UtxoEntryWrapper {
     pub is_coinbase: bool,
 
     pub covenant_id: Option<Hash>, // todo check if its stored somewhere and causes errors during borsh deserialization
+    #[serde(default)]
+    pub is_static_address: bool,
 }
 impl UtxoEntryWrapper {
     pub fn to_js_object(&self) -> Result<js_sys::Object> {
@@ -601,6 +603,7 @@ impl UtxoEntryWrapper {
         obj.set("blockDaaScore", &self.block_daa_score.to_string().into())?;
         obj.set("isCoinbase", &self.is_coinbase.into())?;
         obj.set("covenantId", &self.covenant_id.map(|h| h.to_string()).unwrap_or_default().into())?;
+        obj.set("isStaticAddress", &self.is_static_address.into())?;
 
         Ok(obj)
     }
@@ -635,6 +638,7 @@ impl From<UtxoEntryWrapper> for UtxoEntry {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
+            is_static_address: entry.is_static_address,
         }
     }
 }
@@ -649,6 +653,7 @@ impl From<UtxoEntry> for UtxoEntryWrapper {
             block_daa_score: entry.block_daa_score,
             is_coinbase: entry.is_coinbase,
             covenant_id: entry.covenant_id,
+            is_static_address: entry.is_static_address,
         }
     }
 }
@@ -875,4 +880,44 @@ pub struct AccountsCommitRevealRequest {
 #[serde(rename_all = "camelCase")]
 pub struct AccountsCommitRevealResponse {
     pub transaction_ids: Vec<TransactionId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The wallet API entry keeps the mark of a static address both ways and through its Borsh form, and reads JSON
+    /// without the field as not marked.
+    #[test]
+    fn utxo_entry_wrapper_keeps_the_static_address_mark() {
+        let wrapper = UtxoEntryWrapper::from(marked_entry());
+        assert!(wrapper.is_static_address);
+        assert!(UtxoEntry::from(wrapper.clone()).is_static_address);
+        assert!(UtxoEntryWrapper::try_from_slice(&borsh::to_vec(&wrapper).unwrap()).unwrap().is_static_address);
+
+        let mut json = serde_json::to_value(&wrapper).unwrap();
+        json.as_object_mut().unwrap().remove("isStaticAddress").unwrap();
+        assert!(!serde_json::from_value::<UtxoEntryWrapper>(json).unwrap().is_static_address);
+    }
+
+    /// The object the wallet API returns to JavaScript has the mark of a static address.
+    #[cfg(target_arch = "wasm32")]
+    #[wasm_bindgen_test::wasm_bindgen_test]
+    fn utxo_entry_wrapper_object_has_the_static_address_mark() {
+        let object = UtxoEntryWrapper::from(marked_entry()).to_js_object().unwrap();
+        assert_eq!(js_sys::Reflect::get(&object, &JsValue::from_str("isStaticAddress")).unwrap().as_bool(), Some(true));
+    }
+
+    fn marked_entry() -> UtxoEntry {
+        UtxoEntry {
+            address: None,
+            outpoint: TransactionOutpoint::new(Hash::from_bytes([1; 32]), 0),
+            amount: 1000,
+            script_public_key: ScriptPublicKey::default(),
+            block_daa_score: 5,
+            is_coinbase: false,
+            covenant_id: Some(Hash::from_bytes([7; 32])),
+            is_static_address: true,
+        }
+    }
 }

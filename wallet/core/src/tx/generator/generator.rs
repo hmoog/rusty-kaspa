@@ -1352,6 +1352,7 @@ impl Generator {
             is_coinbase: false, // entry
             // covenant_id is not allowed by generator
             covenant_id: None,
+            is_static_address: false,
         };
         UtxoEntryReference { utxo: Arc::new(utxo) }
     }

@@ -265,6 +265,7 @@ impl ConsensusConverter {
                 Default::default()
             },
             covenant_id: utxo.covenant_id,
+            is_static_address: utxo.is_static_address,
         })
     }
 

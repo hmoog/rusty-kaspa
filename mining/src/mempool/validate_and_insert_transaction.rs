@@ -12,7 +12,7 @@ use crate::mempool::{
 use kaspa_consensus_core::{
     api::ConsensusApi,
     constants::UNACCEPTED_DAA_SCORE,
-    tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, UtxoEntry},
+    tx::{MutableTransaction, Transaction, TransactionId, TransactionOutpoint, UtxoEntry, VerifiableTransaction},
 };
 use kaspa_core::{debug, info};
 
@@ -184,13 +184,22 @@ impl Mempool {
                 for (i, input) in orphan.mtx.tx.inputs.iter().enumerate() {
                     if input.previous_outpoint == outpoint {
                         if orphan.mtx.entries[i].is_none() {
+                            // A parent in the pool has the entries of its inputs, so the entry is marked as the UTXO set
+                            // will mark it. A parent from a block comes without them: the entry is marked if the output
+                            // claims its address, and the mining manager marks an output that continues one when the
+                            // orphan leaves the pool.
+                            let is_static_address = match self.transaction_pool.get(&transaction_id) {
+                                Some(parent) => parent.mtx.as_verifiable().is_static_address_output(outpoint.index as usize),
+                                None => output.covenant.is_some_and(|binding| binding.is_claim()),
+                            };
                             let entry = UtxoEntry::new(
                                 output.value,
                                 output.script_public_key.clone(),
                                 UNACCEPTED_DAA_SCORE,
                                 false,
                                 output.covenant.map(|x| x.covenant_id),
-                            );
+                            )
+                            .with_static_address(is_static_address);
                             orphan.mtx.entries[i] = Some(entry);
                             if orphan.mtx.is_verifiable() {
                                 orphan_id = Some(orphan.id());

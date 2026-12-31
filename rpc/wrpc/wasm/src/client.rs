@@ -1056,6 +1056,9 @@ build_wrpc_wasm_bindgen_interface!(
         /// Resolves a finality conflict in the Kaspa BlockDAG.
         /// Returned information: None.
         ResolveFinalityConflict,
+        /// Retrieves the unspent output that carries a static address.
+        /// Returned information: The output, if an unspent output carries the address.
+        ResolveStaticAddress,
         /// Submits a block to the Kaspa network.
         /// Returned information: None.
         SubmitBlock,

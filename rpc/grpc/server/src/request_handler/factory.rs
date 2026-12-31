@@ -65,6 +65,7 @@ impl Factory {
                 GetUtxosByAddresses,
                 GetUtxosByAddressesV2,
                 GetUtxosByCovenantIds,
+                ResolveStaticAddress,
                 GetBalanceByAddress,
                 GetBalancesByAddresses,
                 GetSinkBlueScore,

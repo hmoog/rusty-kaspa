@@ -206,7 +206,7 @@ fn build_spend_tx(state: &CovenantState, next_counter: u8, covenant_script: &[u8
 
     let input = TransactionInput::new(state.utxo_outpoint, sig_script, 0, 0);
     let mut output = TransactionOutput::new(state.utxo_entry.amount - 10, build_spk(next_counter, covenant_script));
-    output.covenant = Some(CovenantBinding { covenant_id: state.covenant_id, authorizing_input: 0 });
+    output.covenant = Some(CovenantBinding { covenant_id: state.covenant_id, authorizing_input: 0, address_key: None });
 
     let mut outputs = vec![output];
 

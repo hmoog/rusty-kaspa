@@ -3,6 +3,7 @@ use crate::result::Result;
 use crate::tx::{IPaymentOutputArray, PaymentOutputs};
 use crate::wasm::tx::generator::*;
 use kaspa_consensus_client::*;
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
 use kaspa_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
 use kaspa_consensus_core::tx::ComputeCommit as CoreComputeCommit;
 use kaspa_wallet_macros::declare_typescript_wasm_interface as declare;
@@ -52,6 +53,13 @@ pub fn create_transaction_js(
     // rejects covenant output is txv0
     if CoreComputeCommit::version_expects_sig_op_count_field(version) && outputs.iter().any(|output| output.covenant.is_some()) {
         return Err(Error::custom(format!("transaction version {version} does not support covenant outputs")));
+    }
+
+    // rejects an address key below txv2
+    if version < TX_VERSION_STATIC_ADDRESSES
+        && outputs.iter().any(|output| output.covenant.as_ref().is_some_and(|covenant| covenant.get_address_key().is_some()))
+    {
+        return Err(Error::custom(format!("transaction version {version} does not support covenant address keys")));
     }
 
     let (sig_op_count, compute_budget) = match compute_commit {
@@ -210,5 +218,46 @@ mod tests {
         assert_eq!(inner.inputs[0].inner().sig_op_count, 0);
         assert_eq!(inner.outputs.len(), 1);
         assert_eq!(inner.outputs[0].get_covenant().expect("covenant").get_covenant_id(), covenant_id);
+    }
+
+    #[wasm_bindgen_test]
+    fn test_create_transaction_js_takes_an_address_key_from_v2_on() {
+        let address = Address::try_from("kaspatest:qqz22l98sf8jun72rwh5rqe2tm8lhwtdxdmynrz4ypwak427qed5juktjt7ju").unwrap();
+        let address_key = Hash::from_bytes([0xcd; 32]);
+        let create = |version: u16| {
+            let utxos = Array::new();
+            utxos.push(&JsValue::from(UtxoEntryReference::simulated_with_address(2_000, &address)));
+
+            let covenant = Object::new();
+            covenant.set("authorizingInput", &JsValue::from(0)).unwrap();
+            covenant.set("covenantId", &JsValue::from_str(&Hash::from_bytes([0xab; 32]).to_string())).unwrap();
+            covenant.set("addressKey", &JsValue::from_str(&address_key.to_string())).unwrap();
+
+            let output = Object::new();
+            output.set("address", &JsValue::from_str(&address.to_string())).unwrap();
+            output.set("amount", &JsValue::from(1_000)).unwrap();
+            output.set("covenant", &covenant.into()).unwrap();
+            let outputs = Array::new();
+            outputs.push(&output.into());
+
+            let compute_commit = Object::new();
+            compute_commit.set("type", &JsValue::from_str("computeBudget")).unwrap();
+            compute_commit.set("value", &JsValue::from(7)).unwrap();
+
+            create_transaction_js(
+                utxos.unchecked_into(),
+                outputs.unchecked_into(),
+                BigInt::from(0),
+                None,
+                Some(compute_commit.unchecked_into()),
+                Some(version),
+            )
+        };
+
+        assert!(create(1).is_err(), "createTransaction should refuse an address key in a version 1 transaction");
+        let tx = create(2).expect("createTransaction should take an address key in a version 2 transaction");
+        let inner = tx.inner();
+        assert_eq!(inner.version, 2);
+        assert_eq!(inner.outputs[0].get_covenant().expect("covenant").get_address_key(), Some(address_key));
     }
 }

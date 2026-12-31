@@ -3,6 +3,7 @@ use kaspa_consensus_core::{
     hashing::sighash::{SigHashReusedValuesSync, SigHashReusedValuesUnsync},
     mass::Gram,
     tx::{TransactionInput, VerifiableTransaction},
+    utxo::utxo_view::UtxoView,
 };
 use kaspa_txscript::{
     EngineCtx, EngineCtxSync, EngineCtxUnsync, EngineFlags, SeqCommitAccessor, TxScriptEngine, covenants::CovenantsContext,
@@ -34,9 +35,11 @@ pub enum TxValidationFlags {
 }
 
 impl TransactionValidator {
+    #[allow(clippy::too_many_arguments)]
     pub fn validate_populated_transaction_and_get_fee(
         &self,
         tx: &(impl VerifiableTransaction + Sync),
+        utxo_view: &impl UtxoView,
         pov_daa_score: u64,
         block_daa_score: u64,
         flags: TxValidationFlags,
@@ -56,6 +59,7 @@ impl TransactionValidator {
         // but rather a mempool Replace by Fee validation rule. It is placed here purposely for avoiding unneeded script checks.
         Self::check_feerate_threshold(fee, mass_and_feerate_threshold)?;
         let covenants_ctx = self.check_covenant_info(tx, block_daa_score)?;
+        Self::check_static_address_claims(tx, utxo_view)?;
 
         match flags {
             TxValidationFlags::Full | TxValidationFlags::SkipMassCheck => {
@@ -179,6 +183,14 @@ impl TransactionValidator {
     fn check_covenant_info(&self, tx: &impl VerifiableTransaction, _block_daa_score: u64) -> TxResult<CovenantsContext> {
         Ok(CovenantsContext::from_tx(tx)?)
     }
+
+    /// Checks that no unspent output of the UTXO view carries a static address the transaction claims.
+    fn check_static_address_claims(tx: &impl VerifiableTransaction, utxo_view: &impl UtxoView) -> TxResult<()> {
+        match tx.tx().claimed_static_addresses().find(|static_address| utxo_view.resolve_static_address(static_address).is_some()) {
+            Some(static_address) => Err(TxRuleError::StaticAddressAlreadyClaimed(static_address)),
+            None => Ok(()),
+        }
+    }
 }
 
 pub fn check_scripts(tx: &(impl VerifiableTransaction + Sync), ctx: EngineCtx<'_>, flags: EngineFlags) -> TxResult<()> {
@@ -234,14 +246,19 @@ mod tests {
     };
     use core::str::FromStr;
     use itertools::Itertools;
+    use kaspa_consensus_core::Hash;
+    use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
     use kaspa_consensus_core::mass::{ComputeBudget, free_script_units_per_input};
     use kaspa_consensus_core::mass::{GRAMS_PER_COMPUTE_BUDGET_UNIT, MassCalculator, SCRIPT_UNITS_PER_COMPUTE_BUDGET_UNIT};
     use kaspa_consensus_core::sign::sign;
+    use kaspa_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
     use kaspa_consensus_core::subnets::SubnetworkId;
+    use kaspa_consensus_core::tx::CovenantBinding;
     use kaspa_consensus_core::tx::{
         ComputeCommit, MutableTransaction, PopulatedTransaction, ScriptPublicKey, ScriptVec, Transaction, TransactionId,
         TransactionInput, TransactionOutpoint, TransactionOutput, UtxoEntry,
     };
+    use kaspa_consensus_core::utxo::utxo_collection::UtxoCollection;
     use kaspa_core::assert_match;
     use kaspa_txscript::opcodes::codes::{OpCheckSigVerify, OpDup};
     use kaspa_txscript::{
@@ -301,6 +318,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             })
             .collect_vec();
 
@@ -436,6 +454,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             };
 
             let signed_tx = sign(MutableTransaction::with_entries(tx, vec![utxo_entry]), schnorr_key);
@@ -446,14 +465,61 @@ mod tests {
 
             let verifiable_tx = signed_tx.as_verifiable();
 
-            let result =
-                tv.validate_populated_transaction_and_get_fee(&verifiable_tx, 0, 0, TxValidationFlags::SkipMassCheck, None, None);
+            let result = tv.validate_populated_transaction_and_get_fee(
+                &verifiable_tx,
+                &UtxoCollection::default(),
+                0,
+                0,
+                TxValidationFlags::SkipMassCheck,
+                None,
+                None,
+            );
             assert_match!(
                 result,
                 Err(TxRuleError::SignatureInvalid(TxScriptError::ExceededCommittedScriptUnits { .. })),
                 "expected sigop budget enforcement for tx version {version}"
             );
         }
+    }
+
+    /// A static address is claimed only while no unspent output of the UTXO view carries it.
+    #[test]
+    fn check_claim_of_a_carried_static_address_test() {
+        let tv = TransactionValidator::new_for_tests(1, 1, 100, 100, 100, 0, 0, Default::default());
+
+        // A transaction that claims an address under the covenant of the output it spends
+        let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
+        let [parent_covenant_id, address_key] = [1u8, 2].map(|byte| Hash::from_bytes([byte; 32]));
+        let claim = CovenantBinding::claim(0, parent_covenant_id, address_key);
+        let tx = Transaction::new(
+            TX_VERSION_STATIC_ADDRESSES,
+            vec![TransactionInput::new_with_compute_budget(TransactionOutpoint::new(1.into(), 0), vec![], 0, 0)],
+            vec![TransactionOutput::with_covenant(900, op_true_spk.clone(), Some(claim))],
+            0,
+            SUBNETWORK_ID_NATIVE,
+            0,
+            vec![],
+        );
+        let parent_entry = UtxoEntry::new(1000, op_true_spk.clone(), 0, false, Some(parent_covenant_id));
+        let populated_tx = PopulatedTransaction::new(&tx, vec![parent_entry]);
+        let validate = |utxo_view: &UtxoCollection| {
+            tv.validate_populated_transaction_and_get_fee(&populated_tx, utxo_view, 0, 0, TxValidationFlags::SkipMassCheck, None, None)
+        };
+        let carrying =
+            |covenant_id: Hash| UtxoEntry::new(500, op_true_spk.clone(), 0, false, Some(covenant_id)).with_static_address(true);
+
+        // The address is free, also next to an output that carries another one
+        let mut utxo_view = UtxoCollection::default();
+        assert_eq!(validate(&utxo_view), Ok(100));
+        utxo_view.insert(TransactionOutpoint::new(2.into(), 0), carrying(Hash::from_bytes([3; 32])));
+        assert_eq!(validate(&utxo_view), Ok(100));
+
+        // An unspent output carries it, and then is spent
+        let carrier = TransactionOutpoint::new(3.into(), 0);
+        utxo_view.insert(carrier, carrying(claim.covenant_id));
+        assert_eq!(validate(&utxo_view), Err(TxRuleError::StaticAddressAlreadyClaimed(claim.covenant_id)));
+        utxo_view.remove(&carrier);
+        assert_eq!(validate(&utxo_view), Ok(100));
     }
 
     // This test shows that it's possible to decouple sigop_script_units and SCRIPT_UNITS_PER_SIGOP_COUNT_UNIT:
@@ -505,6 +571,7 @@ mod tests {
             block_daa_score: 0,
             is_coinbase: false,
             covenant_id: None,
+            is_static_address: false,
         };
 
         let signed_tx = sign(MutableTransaction::with_entries(tx, vec![utxo_entry]), schnorr_key);
@@ -586,6 +653,7 @@ mod tests {
                 block_daa_score: 32022768,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -662,6 +730,7 @@ mod tests {
                 block_daa_score: 32022768,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -747,6 +816,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -828,6 +898,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -911,6 +982,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -994,6 +1066,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -1064,6 +1137,7 @@ mod tests {
                 block_daa_score: 36151168,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             }],
         );
 
@@ -1141,6 +1215,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             },
             UtxoEntry {
                 amount: 200,
@@ -1148,6 +1223,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             },
             UtxoEntry {
                 amount: 300,
@@ -1155,6 +1231,7 @@ mod tests {
                 block_daa_score: 0,
                 is_coinbase: false,
                 covenant_id: None,
+                is_static_address: false,
             },
         ];
         let schnorr_key = secp256k1::Keypair::from_seckey_slice(secp256k1::SECP256K1, &secret_key.secret_bytes()).unwrap();

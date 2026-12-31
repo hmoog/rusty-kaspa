@@ -23,6 +23,7 @@ pub struct TransactionValidator {
     sig_cache: Cache<SigCacheKey, bool>,
     mass_per_sig_op: u64,
     pq_activation: ForkActivation,
+    pub(crate) static_addresses_activation: ForkActivation,
 
     pub(crate) mass_calculator: MassCalculator,
 }
@@ -53,11 +54,17 @@ impl TransactionValidator {
             mass_calculator,
             mass_per_sig_op,
             pq_activation: ForkActivation::never(),
+            static_addresses_activation: ForkActivation::never(),
         }
     }
 
     pub(crate) fn with_pq_activation(mut self, pq_activation: ForkActivation) -> Self {
         self.pq_activation = pq_activation;
+        self
+    }
+
+    pub(crate) fn with_static_addresses_activation(mut self, static_addresses_activation: ForkActivation) -> Self {
+        self.static_addresses_activation = static_addresses_activation;
         self
     }
 
@@ -83,6 +90,7 @@ impl TransactionValidator {
             mass_calculator: MassCalculator::new(0, 0, 0),
             mass_per_sig_op: 0,
             pq_activation: ForkActivation::never(),
+            static_addresses_activation: ForkActivation::never(),
         }
     }
 }

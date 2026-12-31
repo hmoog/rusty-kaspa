@@ -385,6 +385,7 @@ impl VirtualStateProcessor {
             SeqCommitAccessor::new(selected_parent, &self.reachability_service, &self.headers_store, self.finality_depth);
         let res = self.transaction_validator.validate_populated_transaction_and_get_fee(
             &populated_tx,
+            utxo_view,
             pov_daa_score,
             block_daa_score,
             flags,
@@ -458,6 +459,7 @@ impl VirtualStateProcessor {
 
         let calculated_fee = self.transaction_validator.validate_populated_transaction_and_get_fee(
             &mutable_tx.as_verifiable(),
+            utxo_view,
             pov_daa_score,
             pov_daa_score,
             TxValidationFlags::SkipMassCheck, // we can skip the mass check since we just set it

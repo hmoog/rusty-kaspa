@@ -61,7 +61,11 @@ impl From<&TransactionInput> for protowire::TransactionInput {
 
 impl From<&CovenantBinding> for protowire::CovenantBinding {
     fn from(covenant: &CovenantBinding) -> Self {
-        Self { authorizing_input: covenant.authorizing_input as u32, covenant_id: Some(covenant.covenant_id.into()) }
+        Self {
+            authorizing_input: covenant.authorizing_input as u32,
+            covenant_id: Some(covenant.covenant_id.into()),
+            address_key: covenant.address_key.map(|address_key| address_key.into()),
+        }
     }
 }
 
@@ -128,7 +132,8 @@ impl TryFrom<protowire::UtxoEntry> for UtxoEntry {
             value.block_daa_score,
             value.is_coinbase,
             value.covenant_id.map(|x| x.try_into()).transpose()?,
-        ))
+        )
+        .with_static_address(value.is_static_address))
     }
 }
 
@@ -181,6 +186,7 @@ impl TryFrom<protowire::CovenantBinding> for CovenantBinding {
         Ok(CovenantBinding {
             authorizing_input: covenant.authorizing_input.try_into()?,
             covenant_id: covenant.covenant_id.try_into_ex()?,
+            address_key: covenant.address_key.map(|address_key| address_key.try_into()).transpose()?,
         })
     }
 }
@@ -206,6 +212,12 @@ impl TryFrom<protowire::TransactionMessage> for Transaction {
                 .map(|mut output| {
                     if version == 0 {
                         output.covenant = None;
+                    }
+                    if version == 1
+                        && let Some(covenant) = output.covenant.as_mut()
+                    {
+                        // The id of a version 1 transaction does not commit to an address key
+                        covenant.address_key = None;
                     }
                     output.try_into()
                 })
@@ -236,7 +248,8 @@ mod tests {
         assert!(received.outputs[0].covenant.is_none());
 
         let mut malformed: protowire::TransactionMessage = (&tx).into();
-        malformed.outputs[0].covenant = Some(protowire::CovenantBinding { authorizing_input: u32::MAX, covenant_id: None });
+        malformed.outputs[0].covenant =
+            Some(protowire::CovenantBinding { authorizing_input: u32::MAX, covenant_id: None, address_key: None });
         assert!(Transaction::try_from(malformed).unwrap().outputs[0].covenant.is_none());
 
         let mut v1 = tx;
@@ -245,6 +258,37 @@ mod tests {
         assert!(outbound_v1.outputs[0].covenant.is_some());
         let received_v1 = Transaction::try_from(outbound_v1).unwrap();
         assert_eq!(received_v1.outputs[0].covenant, Some(binding));
+    }
+
+    #[test]
+    fn test_transaction_message_ignores_v1_address_key() {
+        let claim = CovenantBinding::claim(0, Hash::from_bytes([7; 32]), Hash::from_bytes([8; 32]));
+        let output = TransactionOutput::with_covenant(1000, ScriptPublicKey::default(), Some(claim));
+        let tx = Transaction::new(1, vec![], vec![output], 0, SubnetworkId::default(), 0, vec![]);
+
+        let inbound: protowire::TransactionMessage = (&tx).into();
+        assert!(inbound.outputs[0].covenant.as_ref().unwrap().address_key.is_some());
+        let received = Transaction::try_from(inbound).unwrap();
+        assert_eq!(received.outputs[0].covenant, Some(CovenantBinding::new(0, claim.covenant_id)));
+
+        let mut v2 = tx;
+        v2.version = 2;
+        let outbound_v2: protowire::TransactionMessage = (&v2).into();
+        let received_v2 = Transaction::try_from(outbound_v2).unwrap();
+        assert_eq!(received_v2.outputs[0].covenant, Some(claim));
+    }
+
+    #[test]
+    fn test_utxo_entry_static_address_roundtrip() {
+        let entry =
+            UtxoEntry::new(1000, ScriptPublicKey::default(), 5, false, Some(Hash::from_bytes([7; 32]))).with_static_address(true);
+        let message: protowire::UtxoEntry = (&entry).into();
+        assert!(message.is_static_address);
+        assert_eq!(UtxoEntry::try_from(message.clone()).unwrap(), entry);
+
+        // A mark without a covenant id is dropped
+        let malformed = protowire::UtxoEntry { covenant_id: None, ..message };
+        assert!(!UtxoEntry::try_from(malformed).unwrap().is_static_address);
     }
 
     #[test]
@@ -302,17 +346,17 @@ mod tests {
             // Non-coinbase transactions are capped by block transient mass limit
             let consensus_max_non_coinbase_bytes = (params.block_mass_limits.transient / TRANSIENT_BYTE_TO_MASS_FACTOR) as usize;
 
-            // Maximal version 1 coinbase transaction before virtual validation
+            // Maximal version 2 coinbase transaction before virtual validation
             let max_coinbase_outputs = params.ghostdag_k() as usize + 2;
             let max_coinbase_tx = Transaction::new(
-                1,
+                2,
                 vec![],
                 (0..max_coinbase_outputs)
                     .map(|_| {
                         TransactionOutput::with_covenant(
                             u64::MAX,
                             ScriptPublicKey::from_vec(0, vec![0u8; params.coinbase_payload_script_public_key_max_len as usize]),
-                            Some(CovenantBinding { authorizing_input: u16::MAX, covenant_id: Hash::from_bytes([0xff; 32]) }),
+                            Some(CovenantBinding::claim(u16::MAX, Hash::from_bytes([0xff; 32]), Hash::from_bytes([0xee; 32]))),
                         )
                     })
                     .collect(),

@@ -5,10 +5,12 @@ use kaspa_hashes::HasherBase;
 pub(crate) enum CovenantIdEncoding {
     /// To preserve MuHash commitments from before covenants, an absent ID added
     /// no bytes. A present ID occupies the final 32 bytes of the record.
+    /// A static address is the exception: one more byte follows its ID.
     Legacy,
     /// QuHash starts a new commitment, so it can encode `None` as `0` and
     /// `Some(id)` as `1` followed by the ID. The tag keeps the field boundary
     /// unambiguous if more fields are appended later.
+    /// A static address has the tag `2` in place of `1`.
     Tagged,
 }
 
@@ -29,10 +31,15 @@ pub(crate) fn write_utxo(
         .write_u16(entry.script_public_key.version())
         .write_var_bytes(entry.script_public_key.script());
     if let CovenantIdEncoding::Tagged = encoding {
-        writer.write_bool(entry.covenant_id.is_some());
+        writer.write_u8(entry.covenant_id.map_or(0, |_| 1 + entry.is_static_address as u8));
     }
     if let Some(covenant_id) = entry.covenant_id {
         writer.update(covenant_id);
+        if let CovenantIdEncoding::Legacy = encoding
+            && entry.is_static_address
+        {
+            writer.write_bool(true);
+        }
     }
 }
 
@@ -44,6 +51,7 @@ mod tests {
         tx::{ScriptPublicKey, scriptvec},
         utxo::UtxoAccumulator,
     };
+    use alloc::vec::Vec;
     use kaspa_hashes::{Hash, ZERO_HASH};
     use kaspa_muhash::MuHash;
     use kaspa_quhash::Hash384;
@@ -74,5 +82,40 @@ mod tests {
             assert_eq!(MuHash::from_utxo(&outpoint, &entry).finalize(), muhash.parse::<Hash>().unwrap());
             assert_eq!(hash_utxo(&outpoint, &entry), Hash384::from_bytes(FromHex::from_hex(quhash).unwrap()));
         }
+    }
+
+    /// Both commitments tell an entry whose covenant id is a static address from one with an ordinary covenant id.
+    #[test]
+    fn test_static_address_is_committed() {
+        let outpoint = TransactionOutpoint::new(Hash::from_u64_word(1), 0);
+        let covenant_id = Hash::from_u64_word(2);
+        let ordinary = UtxoEntry::new(10, ScriptPublicKey::default(), 5, false, Some(covenant_id));
+        let marked = ordinary.clone().with_static_address(true);
+        assert_ne!(MuHash::from_utxo(&outpoint, &ordinary).finalize(), MuHash::from_utxo(&outpoint, &marked).finalize());
+        assert_ne!(hash_utxo(&outpoint, &ordinary), hash_utxo(&outpoint, &marked));
+
+        struct Bytes(Vec<u8>);
+        impl HasherBase for Bytes {
+            fn update<A: AsRef<[u8]>>(&mut self, data: A) -> &mut Self {
+                self.0.extend_from_slice(data.as_ref());
+                self
+            }
+        }
+        let written = |entry: &UtxoEntry, encoding: CovenantIdEncoding| {
+            let mut bytes = Bytes(Vec::new());
+            write_utxo(&mut bytes, entry, &outpoint, encoding);
+            bytes.0
+        };
+
+        // The legacy form has one byte after the covenant id
+        let legacy = written(&ordinary, CovenantIdEncoding::Legacy);
+        assert_eq!(written(&marked, CovenantIdEncoding::Legacy), [&legacy[..], &[1u8][..]].concat());
+
+        // The tagged form has the tag `2` in place of `1` before the covenant id
+        let mut tagged = written(&ordinary, CovenantIdEncoding::Tagged);
+        let tag = tagged.len() - 33;
+        assert_eq!((tagged[tag], &tagged[tag + 1..]), (1, &covenant_id.as_bytes()[..]));
+        tagged[tag] = 2;
+        assert_eq!(written(&marked, CovenantIdEncoding::Tagged), tagged);
     }
 }

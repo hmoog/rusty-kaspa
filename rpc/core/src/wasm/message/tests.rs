@@ -184,6 +184,31 @@ fn get_utxos_by_covenant_ids_response_preserves_entries_and_roundtrips_cursor() 
 }
 
 #[wasm_bindgen_test]
+fn resolve_static_address_reads_the_address_and_returns_the_entry() {
+    let static_address = RpcHash::from_bytes([1; 32]);
+    let args = Object::new();
+    args.set("staticAddress", &JsValue::from_str(&static_address.to_string())).unwrap();
+    let request = ResolveStaticAddressRequest::try_from(IResolveStaticAddressRequest::from(JsValue::from(args))).unwrap();
+    assert_eq!(request.static_address, static_address);
+
+    let outpoint = RpcTransactionOutpoint::from(cctx::TransactionOutpoint::new(RpcHash::from_bytes([2; 32]), 3));
+    let utxo_entry =
+        RpcUtxoEntry::new(42, RpcScriptPublicKey::from_vec(0, vec![0x51]), 7, false, Some(static_address)).with_static_address(true);
+    let entry = RpcUtxosByCovenantIdsEntry { address: None, outpoint, utxo_entry };
+    let response = IResolveStaticAddressResponse::try_from(ResolveStaticAddressResponse::new(Some(entry))).unwrap();
+    let js_entry = Reflect::get(&JsValue::from(response), &JsValue::from_str("entry")).unwrap();
+    let entry = UtxoEntryReference::try_ref_from_js_value(&js_entry).unwrap();
+    assert_eq!(entry.utxo.outpoint.transaction_id(), outpoint.transaction_id);
+    assert_eq!(entry.utxo.outpoint.index(), outpoint.index);
+    assert_eq!(entry.utxo.covenant_id, Some(static_address));
+    assert!(entry.utxo.is_static_address);
+
+    // The response has no entry if no output carries the address
+    let response = IResolveStaticAddressResponse::try_from(ResolveStaticAddressResponse::new(None)).unwrap();
+    assert!(!Reflect::has(&JsValue::from(response), &JsValue::from_str("entry")).unwrap());
+}
+
+#[wasm_bindgen_test]
 fn get_utxos_by_covenant_ids_empty_page_can_continue_or_finish() {
     let cursor = RpcGetUtxosByCovenantIdsCursor::new(
         RpcHash::from_bytes([1; 32]),

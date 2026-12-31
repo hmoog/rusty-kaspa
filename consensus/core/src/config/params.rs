@@ -266,6 +266,9 @@ pub struct OverrideParams {
 
     /// Activation DAA score for the post-quantum signature opcodes and QuHash
     pub pq_activation: Option<ForkActivation>,
+
+    /// Static addresses activation DAA score
+    pub static_addresses_activation: Option<ForkActivation>,
 }
 
 impl From<Params> for OverrideParams {
@@ -296,6 +299,7 @@ impl From<Params> for OverrideParams {
             blockrate: Some(p.blockrate),
             crescendo_activation: Some(p.crescendo_activation),
             pq_activation: Some(p.pq_activation),
+            static_addresses_activation: Some(p.static_addresses_activation),
         }
     }
 }
@@ -364,6 +368,9 @@ pub struct Params {
 
     /// Activation DAA score for the post-quantum signature opcodes and QuHash
     pub pq_activation: ForkActivation,
+
+    /// Static addresses activation DAA score
+    pub static_addresses_activation: ForkActivation,
 }
 
 impl Params {
@@ -550,6 +557,7 @@ impl Params {
 
             crescendo_activation: overrides.crescendo_activation.unwrap_or(self.crescendo_activation),
             pq_activation: overrides.pq_activation.unwrap_or(self.pq_activation),
+            static_addresses_activation: overrides.static_addresses_activation.unwrap_or(self.static_addresses_activation),
         }
     }
 }
@@ -665,6 +673,8 @@ pub const MAINNET_PARAMS: Params = Params {
 
     // Resolve all TODO(PQ) and TODO(QuHash) items before scheduling mainnet activation.
     pq_activation: ForkActivation::never(),
+
+    static_addresses_activation: ForkActivation::never(),
 };
 
 pub const TESTNET_PARAMS: Params = Params {
@@ -722,6 +732,7 @@ pub const TESTNET_PARAMS: Params = Params {
     // 18:30 UTC, March 6, 2025
     crescendo_activation: ForkActivation::new(88_657_000),
     pq_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::never(),
 };
 
 pub const TESTNET14_PARAMS: Params = Params {
@@ -770,6 +781,7 @@ pub const TESTNET14_PARAMS: Params = Params {
 
     crescendo_activation: ForkActivation::always(),
     pq_activation: ForkActivation::always(),
+    static_addresses_activation: ForkActivation::never(),
 };
 
 pub const SIMNET_PARAMS: Params = Params {
@@ -813,6 +825,7 @@ pub const SIMNET_PARAMS: Params = Params {
 
     crescendo_activation: ForkActivation::always(),
     pq_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::always(),
 };
 
 pub const DEVNET_PARAMS: Params = Params {
@@ -855,6 +868,7 @@ pub const DEVNET_PARAMS: Params = Params {
 
     crescendo_activation: ForkActivation::always(),
     pq_activation: ForkActivation::never(),
+    static_addresses_activation: ForkActivation::never(),
 };
 
 #[cfg(test)]
@@ -887,6 +901,20 @@ mod tests {
         let err = serde_json::from_str::<OverrideParams>(r#"{"toccata_activation":42}"#).unwrap_err();
 
         assert!(err.to_string().contains("unknown field `toccata_activation`"), "{err}");
+    }
+
+    #[test]
+    fn static_addresses_activate_on_simnet_alone_unless_overridden() {
+        for params in [MAINNET_PARAMS, TESTNET_PARAMS, TESTNET14_PARAMS, DEVNET_PARAMS] {
+            assert_eq!(params.static_addresses_activation, ForkActivation::never());
+        }
+        assert_eq!(SIMNET_PARAMS.static_addresses_activation, ForkActivation::always());
+
+        let overrides = serde_json::from_str::<OverrideParams>(r#"{"static_addresses_activation":5}"#).unwrap();
+        assert_eq!(DEVNET_PARAMS.override_params(overrides).static_addresses_activation, ForkActivation::new(5));
+
+        // The overrides of a set of parameters have its activation
+        assert_eq!(OverrideParams::from(SIMNET_PARAMS).static_addresses_activation, Some(ForkActivation::always()));
     }
 
     #[test]

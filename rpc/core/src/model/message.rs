@@ -1707,6 +1707,68 @@ impl Deserializer for GetUtxosByCovenantIdsResponse {
     }
 }
 
+/// Requests the unspent output that carries a static address in the virtual UTXO set.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveStaticAddressRequest {
+    pub static_address: RpcHash,
+}
+
+impl ResolveStaticAddressRequest {
+    pub fn new(static_address: RpcHash) -> Self {
+        Self { static_address }
+    }
+}
+
+impl Serializer for ResolveStaticAddressRequest {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        store!(u16, &1, writer)?;
+        store!(RpcHash, &self.static_address, writer)?;
+
+        Ok(())
+    }
+}
+
+impl Deserializer for ResolveStaticAddressRequest {
+    fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let _version = load!(u16, reader)?;
+        let static_address = load!(RpcHash, reader)?;
+
+        Ok(Self { static_address })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveStaticAddressResponse {
+    /// The output that carries the address, or `None` if no unspent output carries it.
+    pub entry: Option<RpcUtxosByCovenantIdsEntry>,
+}
+
+impl ResolveStaticAddressResponse {
+    pub fn new(entry: Option<RpcUtxosByCovenantIdsEntry>) -> Self {
+        Self { entry }
+    }
+}
+
+impl Serializer for ResolveStaticAddressResponse {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        store!(u16, &1, writer)?;
+        serialize!(Option<RpcUtxosByCovenantIdsEntry>, &self.entry, writer)?;
+
+        Ok(())
+    }
+}
+
+impl Deserializer for ResolveStaticAddressResponse {
+    fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        let _version = load!(u16, reader)?;
+        let entry = deserialize!(Option<RpcUtxosByCovenantIdsEntry>, reader)?;
+
+        Ok(Self { entry })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BanRequest {

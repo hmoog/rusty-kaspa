@@ -435,6 +435,16 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: GetUtxosByCovenantIdsRequest,
     ) -> RpcResult<GetUtxosByCovenantIdsResponse>;
 
+    /// Requests the unspent output that carries a static address in the virtual UTXO set.
+    async fn resolve_static_address(&self, static_address: RpcHash) -> RpcResult<Option<RpcUtxosByCovenantIdsEntry>> {
+        Ok(self.resolve_static_address_call(None, ResolveStaticAddressRequest::new(static_address)).await?.entry)
+    }
+    async fn resolve_static_address_call(
+        &self,
+        connection: Option<&DynRpcConnection>,
+        request: ResolveStaticAddressRequest,
+    ) -> RpcResult<ResolveStaticAddressResponse>;
+
     /// Requests the blue score of the current selected parent of the virtual block.
     async fn get_sink_blue_score(&self) -> RpcResult<u64> {
         Ok(self.get_sink_blue_score_call(None, GetSinkBlueScoreRequest {}).await?.blue_score)

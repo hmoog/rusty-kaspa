@@ -178,6 +178,7 @@ impl ConsensusStorage {
         let acceptance_data_builder = PolicyBuilder::new().bytes_budget(acceptance_data_budget).tracked_bytes();
         let frame_data_builder = PolicyBuilder::new().bytes_budget(frame_data_budget).unit_bytes(size_of::<Event>()).tracked_units();
         let past_pruning_points_builder = PolicyBuilder::new().max_items(1024).untracked();
+        let static_addresses_builder = PolicyBuilder::new().max_items(1024).untracked();
 
         // TODO: consider tracking UtxoDiff byte sizes more accurately including the exact size of ScriptPublicKey
 
@@ -245,6 +246,7 @@ impl ConsensusStorage {
             db.clone(),
             lkg_virtual_state.clone(),
             utxo_set_builder.build(),
+            static_addresses_builder.build(),
             params.block_version(),
         )));
 

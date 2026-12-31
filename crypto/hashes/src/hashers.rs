@@ -31,6 +31,7 @@ blake2b_hasher! {
     struct QuHashRoot => b"QuHashRoot",
     struct PersonalMessageSigningHash => b"PersonalMessageSigningHash",
     struct CovenantID => b"CovenantID",
+    struct StaticAddress => b"StaticAddress",
 }
 
 sha256_hasher! {

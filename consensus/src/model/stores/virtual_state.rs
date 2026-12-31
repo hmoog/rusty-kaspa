@@ -336,7 +336,13 @@ impl VirtualStores {
         Ok(())
     }
 
-    pub fn new(db: Arc<DB>, lkg_virtual_state: LkgVirtualState, utxoset_cache_policy: CachePolicy, block_version: u16) -> Self {
+    pub fn new(
+        db: Arc<DB>,
+        lkg_virtual_state: LkgVirtualState,
+        utxoset_cache_policy: CachePolicy,
+        static_addresses_cache_policy: CachePolicy,
+        block_version: u16,
+    ) -> Self {
         let quhash = block_version >= BLOCK_VERSION_PQ;
         let state = DbVirtualStateStore::open(db.clone(), lkg_virtual_state, quhash);
         if quhash {
@@ -344,7 +350,8 @@ impl VirtualStores {
         }
         Self {
             state,
-            utxo_set: DbUtxoSetStore::new(db.clone(), utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxoset.into()),
+            utxo_set: DbUtxoSetStore::new(db.clone(), utxoset_cache_policy, DatabaseStorePrefixes::VirtualUtxoset.into())
+                .with_static_addresses(static_addresses_cache_policy, DatabaseStorePrefixes::VirtualUtxosetStaticAddresses.into()),
             spend_set: SpendSetStore::new(db),
         }
     }
@@ -678,7 +685,7 @@ mod tests {
                 Some(Hash::from_bytes([0x5a; 32])),
             ),
         );
-        let diff = UtxoDiff { add, remove: Default::default() };
+        let diff = UtxoDiff { add: add.into(), remove: Default::default() };
 
         let mut multiset = MuHash::new();
         multiset.add_element(b"created");

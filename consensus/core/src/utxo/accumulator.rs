@@ -31,7 +31,8 @@ pub trait UtxoAccumulator: Sized {
                 block_daa_score,
                 is_coinbase,
                 output.covenant.map(|info| info.covenant_id),
-            );
+            )
+            .with_static_address(tx.is_static_address_output(i));
             self.add_utxo(&outpoint, &entry);
         }
     }

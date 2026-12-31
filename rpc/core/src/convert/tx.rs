@@ -5,6 +5,7 @@ use crate::{
     RpcOptionalTransactionOutput, RpcOptionalTransactionVerboseData, RpcResult, RpcTransaction, RpcTransactionInput,
     RpcTransactionOutput,
 };
+use kaspa_consensus_core::constants::TX_VERSION_STATIC_ADDRESSES;
 use kaspa_consensus_core::mass::{ComputeBudget, SigopCount};
 use kaspa_consensus_core::tx::{ComputeCommit, SignableTransaction, Transaction, TransactionInput, TransactionOutput};
 
@@ -145,6 +146,11 @@ impl TryFrom<RpcTransaction> for Transaction {
                             "RpcTransactionOutput.covenant is not allowed in transaction version 0".to_owned(),
                         ));
                     }
+                    if version < TX_VERSION_STATIC_ADDRESSES && output.covenant.as_ref().is_some_and(|binding| binding.0.is_claim()) {
+                        return Err(RpcError::General(
+                            "RpcTransactionOutput.covenant.addressKey is not allowed below transaction version 2".to_owned(),
+                        ));
+                    }
                     TransactionOutput::try_from(output)
                 })
                 .collect::<RpcResult<Vec<kaspa_consensus_core::tx::TransactionOutput>>>()?,
@@ -248,6 +254,12 @@ impl TryFrom<RpcOptionalTransaction> for Transaction {
                             "RpcOptionalTransactionOutput.covenant is not allowed in transaction version 0".to_owned(),
                         ));
                     }
+                    let binding = output.covenant.as_ref().and_then(|binding| binding.0.as_ref());
+                    if version < TX_VERSION_STATIC_ADDRESSES && binding.is_some_and(|binding| binding.0.is_claim()) {
+                        return Err(RpcError::General(
+                            "RpcOptionalTransactionOutput.covenant.addressKey is not allowed below transaction version 2".to_owned(),
+                        ));
+                    }
                     TransactionOutput::try_from(output)
                 })
                 .collect::<RpcResult<Vec<kaspa_consensus_core::tx::TransactionOutput>>>()?,
@@ -316,6 +328,30 @@ mod tests {
         assert_eq!(Transaction::try_from(rpc_v1).unwrap().outputs[0].covenant, Some(binding));
         let optional_v1 = RpcOptionalTransaction::from(&v1);
         assert_eq!(Transaction::try_from(optional_v1).unwrap().outputs[0].covenant, Some(binding));
+    }
+
+    /// A binding carries an address key from version 2 on. Below it the transaction id does not commit to the key.
+    #[test]
+    fn transaction_conversion_rejects_address_key_below_v2() {
+        let claim = CovenantBinding::claim(0, Hash::from_bytes([7; 32]), Hash::from_bytes([8; 32]));
+        let input = TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(1), 0), vec![], 0, 2);
+        let output = TransactionOutput::with_covenant(1000, ScriptPublicKey::default(), Some(claim));
+        let mut tx = Transaction::new(0, vec![input], vec![output], 0, SubnetworkId::default(), 0, vec![]);
+        tx.version = 1;
+        tx.inputs[0].compute_commit = ComputeBudget(10).into();
+
+        assert_eq!(
+            Transaction::try_from(RpcTransaction::from(&tx)).unwrap_err().to_string(),
+            "RpcTransactionOutput.covenant.addressKey is not allowed below transaction version 2"
+        );
+        assert_eq!(
+            Transaction::try_from(RpcOptionalTransaction::from(&tx)).unwrap_err().to_string(),
+            "RpcOptionalTransactionOutput.covenant.addressKey is not allowed below transaction version 2"
+        );
+
+        tx.version = TX_VERSION_STATIC_ADDRESSES;
+        assert_eq!(Transaction::try_from(RpcTransaction::from(&tx)).unwrap().outputs[0].covenant, Some(claim));
+        assert_eq!(Transaction::try_from(RpcOptionalTransaction::from(&tx)).unwrap().outputs[0].covenant, Some(claim));
     }
 
     #[test]

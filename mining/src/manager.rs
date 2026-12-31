@@ -29,6 +29,7 @@ use kaspa_consensus_core::{
     },
     block::{BlockTemplate, TemplateBuildMode, TemplateTransactionSelector},
     coinbase::MinerData,
+    constants::UNACCEPTED_DAA_SCORE,
     errors::{block::RuleError as BlockRuleError, tx::TxRuleError},
     mass::{BlockLaneLimits, BlockMassLimits},
     tx::{MutableTransaction, Transaction, TransactionId},
@@ -358,6 +359,7 @@ impl MiningManager {
             // MempoolTransaction into 2 distinct vectors holding respectively the needed MutableTransaction and Priority.
             let (mut transactions, priorities): (Vec<MutableTransaction>, Vec<Priority>) =
                 incoming_transactions.into_iter().map(|x| (x.mtx, x.priority)).unzip();
+            Self::mark_static_addresses(consensus, &mut transactions);
 
             // no lock on mempool
             // We process the transactions by chunks of max block mass to prevent locking the virtual processor for too long.
@@ -618,6 +620,20 @@ impl MiningManager {
         let accepted_transactions = self.validate_and_insert_unorphaned_transactions(consensus, unorphaned_transactions);
 
         Ok(accepted_transactions)
+    }
+
+    /// Marks the entries that carry a static address in transactions that left the orphan pool. The pool builds the
+    /// entry of an output from its transaction, and a transaction of a block comes without the entries of its inputs,
+    /// so the virtual UTXO set tells whether the covenant id of an output it continues is a static address.
+    fn mark_static_addresses(consensus: &dyn ConsensusApi, transactions: &mut [MutableTransaction]) {
+        for entry in transactions.iter_mut().flat_map(|mtx| mtx.entries.iter_mut().flatten()) {
+            if let Some(covenant_id) = entry.covenant_id
+                && !entry.is_static_address
+                && entry.block_daa_score == UNACCEPTED_DAA_SCORE
+            {
+                entry.is_static_address = consensus.resolve_static_address(covenant_id).is_some();
+            }
+        }
     }
 
     pub fn expire_low_priority_transactions(&self, consensus: &dyn ConsensusApi) {

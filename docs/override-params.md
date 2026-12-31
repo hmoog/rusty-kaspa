@@ -96,6 +96,7 @@ The `blockrate` field must either be absent or provided in full with all subfiel
 | pruning_proof_m                             | Pruning proof M parameter                        |
 | blockrate                                   | Blockrate-related parameters            |
 | crescendo_activation                        | Crescendo DAA score                        |
+| static_addresses_activation                 | Static addresses DAA score                 |
 
 **blockrate sub-fields:**
 

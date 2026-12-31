@@ -91,7 +91,7 @@ use crossbeam_channel::{Receiver as CrossbeamReceiver, Sender as CrossbeamSender
 use itertools::Itertools;
 use kaspa_consensus_core::tx::ValidatedTransaction;
 use kaspa_utils::binary_heap::BinaryHeapExtensions;
-use parking_lot::{RwLock, RwLockUpgradableReadGuard, RwLockWriteGuard};
+use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard, RwLockWriteGuard};
 use rand::{Rng, seq::SliceRandom};
 use rayon::{
     ThreadPool,
@@ -100,7 +100,7 @@ use rayon::{
 use rocksdb::WriteBatch;
 use std::{
     cmp::min,
-    collections::{BinaryHeap, VecDeque},
+    collections::{BinaryHeap, HashSet, VecDeque},
     ops::Deref,
     sync::{Arc, atomic::Ordering},
 };
@@ -170,6 +170,9 @@ pub struct VirtualStateProcessor {
 
     // Pruning lock
     pub(super) pruning_lock: SessionLock,
+
+    // The static addresses claimed in the mergeset of the chain block that a transaction query asked for last
+    pub(super) last_mergeset_claims: Mutex<Option<(Hash, Arc<HashSet<Hash>>)>>,
 
     // Notifier
     notification_root: Arc<ConsensusNotificationRoot>,
@@ -290,6 +293,7 @@ impl VirtualStateProcessor {
             depth_manager: services.depth_manager.clone(),
 
             pruning_lock,
+            last_mergeset_claims: Default::default(),
             notification_root,
             counters,
             smt_stores: storage.smt_stores.clone(),
