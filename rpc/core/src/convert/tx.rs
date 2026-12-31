@@ -334,9 +334,11 @@ mod tests {
     #[test]
     fn transaction_conversion_rejects_address_key_below_v2() {
         let claim = CovenantBinding::claim(0, Hash::from_bytes([7; 32]), Hash::from_bytes([8; 32]));
-        let input = TransactionInput::new_with_compute_budget(TransactionOutpoint::new(Hash::from_u64_word(1), 0), vec![], 0, 10);
+        let input = TransactionInput::new(TransactionOutpoint::new(Hash::from_u64_word(1), 0), vec![], 0, 2);
         let output = TransactionOutput::with_covenant(1000, ScriptPublicKey::default(), Some(claim));
-        let tx = Transaction::new(1, vec![input], vec![output], 0, SubnetworkId::default(), 0, vec![]);
+        let mut tx = Transaction::new(0, vec![input], vec![output], 0, SubnetworkId::default(), 0, vec![]);
+        tx.version = 1;
+        tx.inputs[0].compute_commit = ComputeBudget(10).into();
 
         assert_eq!(
             Transaction::try_from(RpcTransaction::from(&tx)).unwrap_err().to_string(),
